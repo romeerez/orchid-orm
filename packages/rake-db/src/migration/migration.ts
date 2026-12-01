@@ -1021,34 +1021,43 @@ export class Migration<CT = unknown> {
    *
    * Dropping a value internally acts in multiple steps:
    *
-   * 1. Select all columns from the database that depends on the enum;
+   * 1. Find columns that depend on the enum;
    * 2. Alter all these columns to have text type;
    * 3. Drop the enum;
    * 4. Re-create the enum without the value given;
    * 5. Alter all columns from the first step to have the enum type;
    *
-   * In the case when the value is used by some table,
-   * migrating `dropEnumValue` or rolling back `addEnumValue` will throw an error with a descriptive message,
-   * in such case you'd need to manually resolve the issue by deleting rows with the value, or changing such values.
+   * If a row still contains a value being removed, `dropEnumValues` or a rollback of `addEnumValues` throws an error with a descriptive message.
+   * Update or delete such rows before retrying.
    *
    * ```ts
    * import { change } from '../dbScript';
    *
    * change(async (db) => {
-   *   await db.addEnumValue('numbers', 'four');
+   *   await db.addEnumValues('numbers', ['five', 'six']);
    *
-   *   // you can pass options
-   *   await db.addEnumValue('numbers', 'three', {
-   *     // where to insert
-   *     before: 'four',
-   *     // skip if already exists
+   *   await db.addEnumValues('numbers', ['four'], {
+   *     before: 'five',
+   *     // skip if 'four' already exists
    *     ifNotExists: true,
    *   });
    *
    *   // enum name can be prefixed with schema
-   *   await db.addEnumValue('public.numbers', 'five', {
-   *     after: 'four',
+   *   await db.addEnumValues('public.numbers', ['seven'], {
+   *     after: 'six',
    *   });
+   * });
+   * ```
+   *
+   * PostgreSQL does not allow using values added to a committed enum until the transaction that added them commits.
+   * `dropEnumValues` reads all values of the enum, so call it only after such a transaction commits.
+   * By default, all pending migrations run in a single transaction, see [transaction per migration](/guide/migration-commands.html#transaction-per-migration).
+   *
+   * ```ts
+   * import { change } from '../dbScript';
+   *
+   * change(async (db) => {
+   *   await db.dropEnumValues('numbers', ['seven']);
    * });
    * ```
    *
@@ -1085,11 +1094,8 @@ export class Migration<CT = unknown> {
    * import { change } from '../dbScript';
    *
    * change(async (db) => {
-   *   // rename value "from" to "to"
-   *   await db.rename('numbers', { from: 'to' });
-   *
-   *   // enum name can be prefixed with schema
-   *   await db.rename('public.numbers', { from: 'to' });
+   *   // enum name can be prefixed with schema: 'public.numbers'
+   *   await db.renameEnumValues('numbers', { one: 'first', two: 'second' });
    * });
    * ```
    *
