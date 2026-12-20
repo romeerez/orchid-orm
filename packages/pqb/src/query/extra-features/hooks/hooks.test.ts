@@ -571,6 +571,63 @@ describe('hooks', () => {
       });
     });
 
+    it('should select from a read-only CTE on a table with a save hook', async () => {
+      await db.user.insert(UserData);
+      const afterSaveCommit = jest.fn();
+      const user = db.user.afterSaveCommit(['Id'], afterSaveCommit);
+      const q = user.with('names', user.select('Name')).from('names').count();
+
+      expectSql(
+        q.toSQL(),
+        `
+          WITH "names" AS (
+            SELECT "User"."name" "Name" FROM "schema"."user" "User"
+          )
+          SELECT count(*) FROM "names"
+        `,
+      );
+      expect(await q).toBe(1);
+      expect(afterSaveCommit).not.toHaveBeenCalled();
+    });
+
+    it('should collect hook data only from the CTE that writes', async () => {
+      await db.user.insert(UserData);
+      const afterSave = jest.fn();
+      const user = db.user.afterSave(['Name'], afterSave);
+      const q = user
+        .with('names', user.select('Name'))
+        .with('updated', user.all().select('Name').update({ Name: 'updated' }))
+        .from('names')
+        .take();
+
+      expectSql(
+        q.toSQL(),
+        `
+          WITH "names" AS (
+            SELECT "User"."name" "Name" FROM "schema"."user" "User"
+          ), "updated" AS (
+            UPDATE "schema"."user" "User" SET "name" = $1, "updated_at" = now()
+            RETURNING "User"."name" "Name"
+          )
+          (SELECT *, NULL FROM "names" LIMIT 1)
+          UNION ALL
+          SELECT NULL, json_build_object('updated', (SELECT json_agg(row_to_json("updated".*)) FROM "updated"))
+        `,
+        ['updated'],
+      );
+      expect(await q).toEqual({ Name: UserData.Name });
+      expect(afterSave.mock.calls).toEqual([[[{ Name: 'updated' }], q]]);
+    });
+
+    it('should select from a delete CTE when the table has only a save hook', async () => {
+      await db.user.insert(UserData);
+      const user = db.user.afterSave(['Name'], noop);
+      const deleted = user.all().select('Id').delete();
+      const count = await user.with('deleted', deleted).from('deleted').count();
+
+      expect(count).toBe(1);
+    });
+
     it('automatic cte in `select`', async () => {
       await db.user.select({
         Id: () => User.get('Id').insert(UserData),

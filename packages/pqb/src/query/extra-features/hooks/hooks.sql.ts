@@ -70,7 +70,7 @@ export const addTableHook = (
   };
 
   if (ctx.cteName && !dontAddTableHook) {
-    if (tableHook && (hasAfterHook || throwOnNotFound)) {
+    if ((hookPurpose && hasAfterHook) || throwOnNotFound) {
       const shape: Column.Shape.Data = {};
       if (tableHook.select) {
         for (const key of tableHook.select.keys()) {
