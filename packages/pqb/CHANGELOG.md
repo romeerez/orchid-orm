@@ -1,5 +1,11 @@
 # pqb
 
+## 0.73.53
+
+### Patch Changes
+
+- e8aad9b6: Fix selecting from a CTE built on a table with after hooks (#943)
+
 ## 0.73.52
 
 ### Patch Changes

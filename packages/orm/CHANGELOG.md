@@ -1,5 +1,14 @@
 # orchid-orm
 
+## 1.78.64
+
+### Patch Changes
+
+- e8aad9b6: Fix selecting from a CTE built on a table with after hooks (#943)
+- Updated dependencies [e8aad9b6]
+  - pqb@0.73.53
+  - rake-db@2.37.65
+
 ## 1.78.63
 
 ### Patch Changes
