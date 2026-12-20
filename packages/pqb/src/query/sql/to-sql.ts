@@ -155,8 +155,7 @@ export const toSql: ToSql = (
 
   let result: Sql;
 
-  let selectKeywordPos: number | undefined;
-  let prependedSelectParenthesis: boolean | undefined;
+  let selectSqlPos: number | undefined;
 
   let fromQuery: SubQueryForSql | undefined;
 
@@ -190,7 +189,6 @@ export const toSql: ToSql = (
       }
     }
   } else {
-    let selectSqlPos: number | undefined;
     let runAfterQuery: RunAfterQuery | undefined;
     let skipSelect: boolean | undefined;
     if (type === 'upsert') {
@@ -286,7 +284,6 @@ export const toSql: ToSql = (
     if (query.union) {
       pushUnionSql(ctx, query.union, quotedAs);
     } else if (!skipSelect) {
-      selectKeywordPos = sql.length;
       sql.push('SELECT');
 
       if (query.distinct) {
@@ -376,11 +373,6 @@ export const toSql: ToSql = (
       sql[selectSqlPos] += ' ' + ctx.selectList.join(', ');
     }
 
-    if (selectKeywordPos !== undefined && !isSubSql && ctx.topCtx.cteHooks) {
-      sql[selectKeywordPos] = '(' + sql[selectKeywordPos];
-      prependedSelectParenthesis = true;
-    }
-
     result = makeSql(ctx, type, isSubSql, runAfterQuery);
   }
 
@@ -396,8 +388,8 @@ export const toSql: ToSql = (
       result.cteHooks = ctx.topCtx.cteHooks;
 
       if (ctx.topCtx.cteHooks.hasSelect) {
-        if (prependedSelectParenthesis) {
-          result.text += ')';
+        if (selectSqlPos !== undefined) {
+          result.text = `(${result.text})`;
         }
 
         const { tableHooks, ensureCount } = ctx.topCtx.cteHooks;
