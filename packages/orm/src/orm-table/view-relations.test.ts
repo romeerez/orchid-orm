@@ -700,8 +700,7 @@ describe('view relations', () => {
         query.toSQL(),
         `
           WITH q AS (
-            SELECT count(*),
-              "profile"."writable_active_user_id" "writableActiveUserId"
+            SELECT "profile"."writable_active_user_id" "writableActiveUserId"
             FROM "schema"."profile"
             WHERE "profile"."id" = $1
           ), "q2" AS (

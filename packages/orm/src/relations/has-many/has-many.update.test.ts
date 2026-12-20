@@ -4,7 +4,14 @@ import {
   useTestORM,
   useQueryCounter,
 } from '../../test-utils/orm.test-utils';
-import { ChatData, MessageData, UserData, PostData, db } from 'test-utils';
+import {
+  ChatData,
+  MessageData,
+  UserData,
+  PostData,
+  TagData,
+  db,
+} from 'test-utils';
 
 const activeMessageData = { ...MessageData, Active: true };
 
@@ -944,6 +951,130 @@ describe('hasMany update', () => {
       expect(messages).toEqual(['message 1', 'message 4']);
     });
 
+    it.each(['join', 'rightJoin', 'updateFrom'] as const)(
+      'should apply %s to a nested delete and count each parent once',
+      async (method) => {
+        const [first, second] = await db.post
+          .pluck('Id')
+          .createMany([PostData, PostData]);
+        await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }]);
+        await db.postTag.insertMany([
+          { Tag: 'a', PostId: first, Active: true },
+          { Tag: 'a', PostId: second, Active: true },
+          { Tag: 'b', PostId: first, Active: false },
+        ]);
+
+        const tags = db.tag.where({ Tag: 'b' }).orWhere({ Tag: 'a' });
+        const data = { postTags: { delete: { PostId: first } } };
+        const count =
+          method === 'updateFrom'
+            ? await tags
+                .updateFrom('postTags', (q) => q.where({ Active: true }))
+                .set(data)
+            : await tags[method]('postTags', (q) =>
+                q.where({ Active: true }),
+              ).update(data);
+
+        expect(count).toBe(1);
+        expect(await db.postTag.select('Tag', 'PostId').order('Tag')).toEqual([
+          { Tag: 'a', PostId: second },
+          { Tag: 'b', PostId: first },
+        ]);
+      },
+    );
+
+    it.each(['leftJoin', 'fullJoin'] as const)(
+      'should delete links of parents with no matching row in a %s',
+      async (method) => {
+        const PostId = await db.post.get('Id').create(PostData);
+        await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }]);
+        await db.postTag.insertMany([
+          { Tag: 'a', PostId, Active: true },
+          { Tag: 'b', PostId, Active: false },
+        ]);
+
+        const count = await db.tag[method]('postTags', (q) =>
+          q.where({ Active: true }),
+        )
+          .where({ 'postTags.PostId': null })
+          .update({ postTags: { delete: { PostId } } });
+
+        expect(count).toBe(1);
+        expect(await db.postTag.pluck('Tag')).toEqual(['a']);
+      },
+    );
+
+    it.each(['rightJoin', 'fullJoin'] as const)(
+      'should ignore links to other tags when filtering a %s',
+      async (method) => {
+        const PostId = await db.post.get('Id').create(PostData);
+        await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }]);
+        await db.postTag.insertMany([
+          { Tag: 'a', PostId, Active: true },
+          { Tag: 'b', PostId, Active: false },
+        ]);
+
+        const count = await db.tag[method]('postTags')
+          .where({ 'postTags.Active': true })
+          .update({ postTags: { delete: { PostId } } });
+
+        expect(count).toBe(1);
+        expect(await db.postTag.pluck('Tag')).toEqual(['b']);
+      },
+    );
+
+    it('should keep the parent filter when updateFrom uses orOn in a nested delete', async () => {
+      const PostId = await db.post.get('Id').create({ Title: 'a', Body: 'b' });
+      await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }]);
+      await db.postTag.insertMany([
+        { Tag: 'a', PostId },
+        { Tag: 'b', PostId },
+      ]);
+
+      const tags = await db.tag
+        .select('Tag')
+        .updateFrom(
+          () => db.post,
+          (q) => q.on('Post.Title', 'Tag.Tag').orOn('Post.Body', 'Tag.Tag'),
+        )
+        .where({ Tag: 'a' })
+        .set({ postTags: { delete: { PostId } } });
+
+      expect(await db.postTag.pluck('Tag')).toEqual(['b']);
+      expect(tags).toEqual([{ Tag: 'a' }]);
+    });
+
+    it('should keep the joined table filter when a join after updateFrom uses orOn', async () => {
+      const PostId = await db.post.get('Id').create({
+        ...PostData,
+        Active: false,
+      });
+      await db.tag.insert({ Tag: PostData.Title });
+      await db.postTag.insert({ Tag: PostData.Title, PostId });
+
+      const count = await db.tag
+        .updateFrom('postTags')
+        .join(
+          () => db.post.where({ Active: true }),
+          (q) => q.on('Post.Title', 'Tag.Tag').orOn('Post.Body', 'Tag.Tag'),
+        )
+        .set({ postTags: { delete: { PostId } } });
+
+      expect(count).toBe(0);
+      expect(await db.postTag.pluck('Tag')).toEqual([PostData.Title]);
+    });
+
+    it('should reject a nested delete with an empty parent filter', () => {
+      for (const tags of [db.tag, db.tag.join('postTags')]) {
+        expect(() =>
+          tags
+            .where({ Tag: undefined })
+            .update({ postTags: { delete: { Active: false } } })
+            .toSQL(),
+        ).toThrow('Dangerous update without conditions');
+      }
+    });
+
     it('should ignore empty delete list', async () => {
       const ChatId = await db.chat.get('IdOfChat').create(ChatData);
 
@@ -1330,6 +1461,24 @@ describe('hasMany update', () => {
 
       const messages = await db.message.pluck('Text').order('Id');
       expect(messages).toEqual(['message 1', 'message 2', 'updated']);
+    });
+
+    it('should count matching parents when only related records are updated', async () => {
+      const PostId = await db.post.get('Id').create(PostData);
+      await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }, { Tag: 'c' }]);
+      await db.postTag.insertMany([
+        { PostId, Tag: 'a', Active: false },
+        { PostId, Tag: 'c', Active: false },
+      ]);
+
+      const count = await db.tag.whereIn('Tag', ['a', 'b']).update({
+        postTags: { update: { where: { PostId }, data: { Active: true } } },
+      });
+
+      expect(count).toBe(2);
+      expect(await db.postTag.where({ Active: true }).pluck('Tag')).toEqual([
+        'a',
+      ]);
     });
 
     it('should ignore empty update where list', async () => {
@@ -1917,6 +2066,10 @@ describe('hasMany update', () => {
         db.user.relations.messages,
         ['Id'],
       );
+      const postTags = useRelationCallback(db.tag.relations.postTags, [
+        'Tag',
+        'PostId',
+      ]);
 
       it('should invoke callbacks', async () => {
         const ChatId = await db.chat.get('IdOfChat').create(ChatData);
@@ -1942,6 +2095,25 @@ describe('hasMany update', () => {
         expect(beforeCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(ids, expect.any(Db));
+      });
+
+      it('should run the related afterCreate and skip the parent afterUpdate when only creating related records', async () => {
+        const PostId = await db.post.get('Id').create(PostData);
+        await db.tag.insert(TagData);
+        const afterUpdate = jest.fn();
+
+        const count = await db.tag
+          .afterUpdate(['Tag'], afterUpdate)
+          .find(TagData.Tag)
+          .update({ postTags: { create: [{ PostId }] } });
+
+        expect(count).toBe(1);
+        expect(afterUpdate).not.toHaveBeenCalled();
+        expect(postTags.afterCreate).toHaveBeenCalledTimes(1);
+        expect(postTags.afterCreate).toHaveBeenCalledWith(
+          [{ Tag: TagData.Tag, PostId }],
+          expect.any(Db),
+        );
       });
     });
   });
