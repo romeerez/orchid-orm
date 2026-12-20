@@ -283,7 +283,7 @@ const pushUpdateReturning = (
   query: ToSQLQuery,
   q: QueryData,
   quotedAs: string,
-  keyword: string,
+  keyword: 'SELECT' | 'RETURNING',
   relationSelectState: MutativeQueriesSelectRelationsSqlState | undefined,
   isSubSql?: boolean,
 ) => {
@@ -293,7 +293,7 @@ const pushUpdateReturning = (
     q,
     quotedAs,
     relationSelectState,
-    'Update',
+    keyword === 'RETURNING' ? 'Update' : undefined,
     undefined,
     isSubSql,
   );
