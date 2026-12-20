@@ -5,13 +5,18 @@ import {
 import { IsQuery, Query } from '../../query';
 import { whereToSql } from '../where/where.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
-import { JoinedShapes, QueryData } from '../../query-data';
+import { JoinedShapes } from '../../query-data';
 import { RawSql } from '../../expressions/raw-sql';
 import { Column } from '../../../columns/column';
 import { moveMutativeQueryToCte } from '../cte/cte.sql';
 import { Expression, isExpression } from '../../expressions/expression';
 import { _getQueryAliasOrName, getQueryAs } from '../as/as';
-import { addValue, RecordString, RecordUnknown } from '../../../utils';
+import {
+  addValue,
+  emptyArray,
+  RecordString,
+  RecordUnknown,
+} from '../../../utils';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import {
   getQueryRelationAliasForAs,
@@ -155,6 +160,7 @@ export const processJoinItem = (
   args: JoinItemArgs,
   quotedAs: string | undefined,
   whereExists?: boolean,
+  groupConditions?: boolean,
 ): SqlJoinItem => {
   let target: string;
   let on: string | undefined;
@@ -327,6 +333,9 @@ export const processJoinItem = (
         joinAs,
       );
       if (whereSql) {
+        if (groupConditions && on) {
+          return { target, on: `(${on}) AND (${whereSql})` };
+        }
         if (on) on += ` AND ${whereSql}`;
         else on = whereSql;
       }
@@ -350,12 +359,7 @@ const appendQueryJoins = (
   if (!query.q.join) return target;
 
   const sql = [target];
-  pushJoinSql(
-    { ...ctx, sql },
-    query,
-    query.q as QueryData & { join: JoinItem[] },
-    quotedAs,
-  );
+  pushJoinSql({ ...ctx, sql }, query, quotedAs);
   return sql.join(' ');
 };
 
@@ -513,23 +517,46 @@ const getObjectOrRawConditions = (
 export const pushJoinSql = (
   ctx: ToSQLCtx,
   table: ToSQLQuery,
-  query: QueryData & {
-    join: JoinItem[];
-  },
   quotedAs?: string,
+  forUpdate?: boolean,
 ) => {
-  const joinSet = query.join.length > 1 ? new Set<string>() : null;
+  const query = table.q;
+  const joins = query.join || emptyArray;
+  const updateFrom = forUpdate && query.updateFrom;
+  // Treat updateFrom as the first JOIN without copying the joins array.
+  const offset = updateFrom ? 1 : 0;
+  const count = joins.length + offset;
+  const joinSet = count > 1 ? new Set<string>() : null;
 
-  for (const item of query.join) {
+  for (let i = 0; i < count; i++) {
+    let type: string;
+    let args: JoinItemArgs;
+    if (updateFrom && i === 0) {
+      type = 'JOIN';
+      args = updateFrom;
+    } else {
+      const item = joins[i - offset];
+      type = item.type;
+      args = item.args;
+    }
+
     const { target, on = 'true' } = processJoinItem(
       ctx,
       table,
       query,
-      item.args,
+      args,
       quotedAs,
+      undefined,
+      forUpdate,
     );
 
-    const sql = `${item.type} ${target} ON ${on}`;
+    if (forUpdate) {
+      // Rows without a matching parent cannot be updated.
+      if (type === 'RIGHT JOIN') type = 'JOIN';
+      else if (type === 'FULL JOIN') type = 'LEFT JOIN';
+    }
+
+    const sql = `${type} ${target} ON ${on}`;
 
     if (joinSet) {
       if (joinSet.has(sql)) continue;

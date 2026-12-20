@@ -11,7 +11,7 @@ import { Db } from '../../db';
 import { selectToSql } from '../select/select.sql';
 import { countSelect } from '../../expressions/raw-sql';
 import { Query } from '../../query';
-import { JoinItemArgs, processJoinItem } from '../join/join.sql';
+import { JoinItemArgs, processJoinItem, pushJoinSql } from '../join/join.sql';
 import { moveMutativeQueryToCte, setFreeTopCteAs } from '../cte/cte.sql';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import { pushLimitSQL } from '../limit-offset/limit-offset.sql';
@@ -160,7 +160,9 @@ const pushSelectForEmptySet = (
   updateManyValuesSql?: string,
   relationSelectState?: MutativeQueriesSelectRelationsSqlState,
 ) => {
-  if (!q.select) {
+  // Nested mutations need one row of keys per matching parent.
+  // The result handler counts those rows.
+  if (!q.select && !q.hookSelect?.size) {
     q.select = countSelect;
   }
 
@@ -186,7 +188,28 @@ const pushSelectForEmptySet = (
   }
 
   ctx.sql.push(fromSql);
-  pushWhereStatementSql(ctx, query, q, quotedAs);
+  if (q.appendQueries) {
+    // The selected parents still determine which related rows can be changed.
+    const hasJoins = q.updateFrom || q.join?.length;
+    if (hasJoins) {
+      // Join against the current parent so multiple matches still count once.
+      ctx.sql.push(
+        `WHERE EXISTS (SELECT 1 FROM (SELECT ${quotedAs}.*) ${quotedAs}`,
+      );
+      pushJoinSql(ctx, query, quotedAs, true);
+    }
+
+    pushUpdateWhereSql(
+      ctx,
+      query,
+      q,
+      quotedAs,
+      updateManyValuesSql || q.updateFrom,
+    );
+    if (hasJoins) ctx.sql.push(')');
+  } else {
+    pushWhereStatementSql(ctx, query, q, quotedAs);
+  }
   pushLimitSQL(ctx.sql, ctx.values, q);
 };
 

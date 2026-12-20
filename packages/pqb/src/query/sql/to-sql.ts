@@ -13,7 +13,6 @@ import { pushUpdateSql } from '../basic-features/mutate/update.sql';
 import { pushDeleteSql } from '../basic-features/mutate/delete.sql';
 import { _clone } from '../basic-features/clone/clone';
 import { _queryInsert } from '../basic-features/mutate/create';
-import { JoinItem } from '../basic-features/join/join.sql';
 import { makeRowToJson, makeSql } from '../sql/sql';
 import { MoreThanOneRowError } from '../errors';
 import { QueryInternal } from '../query-internal';
@@ -301,12 +300,7 @@ export const toSql: ToSql = (
         undefined;
 
       if (query.join) {
-        pushJoinSql(
-          ctx,
-          table,
-          query as QueryData & { join: JoinItem[] },
-          quotedAs,
-        );
+        pushJoinSql(ctx, table, quotedAs);
       }
 
       if (query.and || query.or || query.scopes) {

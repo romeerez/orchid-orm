@@ -24,3 +24,8 @@ records. `delete` with a `join` skips it only when the join renders conditions.
 
 The check runs while building the SQL, so test a rejected mutation with
 `toSQL()`.
+
+## Nested mutations with an empty SET
+
+Test relation-only updates with a parent without automatic `updatedAt`,
+such as `db.tag`. Otherwise the timestamp update masks the empty `SET` case.
