@@ -1,5 +1,14 @@
 # orchid-orm
 
+## 1.78.65
+
+### Patch Changes
+
+- dc069e4f: Fix after-update and after-save hooks on empty updates (#944)
+- Updated dependencies [dc069e4f]
+  - pqb@0.73.54
+  - rake-db@2.37.66
+
 ## 1.78.64
 
 ### Patch Changes

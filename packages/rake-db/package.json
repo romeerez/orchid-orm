@@ -1,6 +1,6 @@
 {
   "name": "rake-db",
-  "version": "2.37.65",
+  "version": "2.37.66",
   "description": "Migrations tool for Postgresql DB",
   "keywords": [
     "migration",

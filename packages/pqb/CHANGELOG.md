@@ -1,5 +1,11 @@
 # pqb
 
+## 0.73.54
+
+### Patch Changes
+
+- dc069e4f: Fix after-update and after-save hooks on empty updates (#944)
+
 ## 0.73.53
 
 ### Patch Changes
