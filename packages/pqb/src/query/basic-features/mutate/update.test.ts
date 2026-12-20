@@ -999,6 +999,30 @@ describe('update', () => {
 
       expect(res).toEqual(['name']);
     });
+
+    it('should return the count without running afterUpdateCommit', async () => {
+      const afterUpdateCommit = jest.fn();
+      const id = await db.userNoTimestamps.get('Id');
+      const count = await db.userNoTimestamps
+        .afterUpdateCommit(['Name'], afterUpdateCommit)
+        .find(id)
+        .update({});
+
+      expect(count).toBe(1);
+      expect(afterUpdateCommit).not.toHaveBeenCalled();
+    });
+
+    it('should return selected rows without running afterSave', async () => {
+      const afterSave = jest.fn();
+      const rows = await db.userNoTimestamps
+        .afterSave(['Id'], afterSave)
+        .all()
+        .select('Name')
+        .update({});
+
+      expect(rows).toEqual([{ Name: 'name' }]);
+      expect(afterSave).not.toHaveBeenCalled();
+    });
   });
 
   describe('updateFrom', () => {

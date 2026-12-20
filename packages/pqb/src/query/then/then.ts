@@ -655,8 +655,12 @@ const then = async (
       cteAfterHooks ||
       cteAfterCommitHooks;
     if (hasAfterHook) {
-      //
-      if (!queryResult!.rowCount) {
+      // An empty SET produces a SELECT with no hook purpose.
+      // It changes no rows, even when it returns some.
+      if (
+        !queryResult!.rowCount ||
+        (query.type === 'update' && !tableHook?.hookPurpose)
+      ) {
         afterHooks =
           afterSaveHooks =
           afterCommitHooks =
