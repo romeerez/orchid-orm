@@ -1,5 +1,11 @@
 # pqb
 
+## 0.73.55
+
+### Patch Changes
+
+- ad0a054b: Fix updates that only change related records (#947)
+
 ## 0.73.54
 
 ### Patch Changes

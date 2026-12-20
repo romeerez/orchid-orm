@@ -1,5 +1,12 @@
 # orchid-orm-test-factory
 
+## 1.2.59
+
+### Patch Changes
+
+- Updated dependencies [ad0a054b]
+  - pqb@0.73.55
+
 ## 1.2.58
 
 ### Patch Changes

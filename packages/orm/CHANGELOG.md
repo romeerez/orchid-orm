@@ -1,5 +1,14 @@
 # orchid-orm
 
+## 1.78.66
+
+### Patch Changes
+
+- ad0a054b: Fix updates that only change related records (#947)
+- Updated dependencies [ad0a054b]
+  - pqb@0.73.55
+  - rake-db@2.37.67
+
 ## 1.78.65
 
 ### Patch Changes
