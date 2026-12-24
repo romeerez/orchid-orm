@@ -7,6 +7,17 @@ that setting as `''` rather than `NULL`. Assertions that a setting did not leak
 out of a transaction must treat `''` and `NULL` as unset, because the pool may
 run the follow-up query on that connection or on a fresh one.
 
+## Queries after the end of a transaction
+
+Reject them in the transaction adapter. Don't rely on the drivers: node-postgres
+and postgres.js v3 send a late query to the released connection, possibly inside
+the transaction of other code.
+
+Don't let such a rejection roll back a savepoint of the driver, even if
+application code wraps the error. postgres.js v3 would send `ROLLBACK TO`, which
+fails on the released connection and aborts the transaction of other code.
+Exercise it on a pool of one connection.
+
 ## Savepoints
 
 A failed `SAVEPOINT` leaves no savepoint to roll back to: running

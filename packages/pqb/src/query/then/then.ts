@@ -36,7 +36,7 @@ import {
   getValueParser,
 } from '../query-columns/query-column-parsers';
 import { _clone } from '../basic-features/clone/clone';
-import { NotFoundError, QueryError } from '../errors';
+import { NotFoundError, QueryError, TransactionEndedError } from '../errors';
 import { SingleSql, SingleSqlItem, Sql } from '../sql/sql';
 import { applyTransforms } from '../extra-features/data-transform/transform';
 import { HandleResult, QueryAfterHook, QueryBeforeHook } from '../query-data';
@@ -898,10 +898,8 @@ const execQuery = (
   let promise: Promise<QueryResult>;
   if (startingSavepoint) {
     if (releasingSavepoint) {
-      promise = startingSavepoint.transactionAdapter.savepoint(
-        startingSavepoint.name,
-        log,
-        () => {
+      promise = startingSavepoint.transactionAdapter
+        .savepoint(startingSavepoint.name, log, () => {
           return prepare
             ? (promise = adapter[method as 'query'](
                 sql.text,
@@ -914,8 +912,12 @@ const execQuery = (
                 sql.values,
                 sqlSessionState,
               ));
-        },
-      );
+        })
+        .catch((err) => {
+          // starting the savepoint rejects without the SQL of the query
+          if (err instanceof TransactionEndedError) err.sql ??= sql.text;
+          throw err;
+        });
     } else {
       promise = prepare
         ? startingSavepoint.transactionAdapter.hackySavepoint(
