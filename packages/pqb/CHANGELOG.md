@@ -1,5 +1,11 @@
 # pqb
 
+## 0.73.56
+
+### Patch Changes
+
+- 153e011a: Fix escaping of SQL in generated migrations and `db pull` (#966)
+
 ## 0.73.55
 
 ### Patch Changes

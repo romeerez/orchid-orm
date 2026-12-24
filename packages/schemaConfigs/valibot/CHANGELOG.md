@@ -1,5 +1,12 @@
 # orchid-orm-valibot
 
+## 0.5.60
+
+### Patch Changes
+
+- Updated dependencies [153e011a]
+  - pqb@0.73.56
+
 ## 0.5.59
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # orchid-orm
 
+## 1.78.68
+
+### Patch Changes
+
+- 153e011a: Fix escaping of SQL in generated migrations and `db pull` (#966)
+- Updated dependencies [153e011a]
+  - pqb@0.73.56
+  - rake-db@2.37.68
+
 ## 1.78.67
 
 ### Patch Changes
