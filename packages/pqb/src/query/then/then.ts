@@ -41,6 +41,7 @@ import {
 import { _clone } from '../basic-features/clone/clone';
 import { NotFoundError, QueryError, TransactionEndedError } from '../errors';
 import { SingleSql, SingleSqlItem, Sql } from '../sql/sql';
+import { countSelect } from '../expressions/raw-sql';
 import { applyTransforms } from '../extra-features/data-transform/transform';
 import { HandleResult, QueryAfterHook, QueryBeforeHook } from '../query-data';
 import { PickQueryReturnType } from '../pick-query-types';
@@ -350,6 +351,8 @@ const then = async (
     }
 
     const localSql = (sql = q.toSQL(true));
+    // The next run of an empty update can remove `count(*)` from the query before this result is handled.
+    const resultQuery = query.select === countSelect ? _clone(q) : q;
 
     if (q.q.dynamicBefore) {
       let promises: Promise<unknown>[] | undefined;
@@ -448,7 +451,12 @@ const then = async (
         }
       }
 
-      result = query.handleResult(q, tempReturnType, queryResult, localSql);
+      result = query.handleResult(
+        resultQuery,
+        tempReturnType,
+        queryResult,
+        localSql,
+      );
     } else {
       // autoPreparedStatements in batch doesn't seem to make sense
 
@@ -798,7 +806,7 @@ const then = async (
       }
 
       result = filterResult(
-        q,
+        resultQuery,
         returnType,
         //
         queryResult!,
