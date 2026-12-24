@@ -14,6 +14,10 @@ that unwrap it, including those of the selected sub-query, must agree for each
 value query. That's why a sub-query value of a relation doesn't share a lateral
 join with other values of that relation.
 
+Don't wrap the columns that `join` and `whereExists` compare:
+`array[NULL] = array[NULL]` is true, so rows with `NULL` would match. Cover it
+with rows that have `NULL` in both compared columns.
+
 Drivers return the array as text when they have no parser for its type, such as
 an array of enums, and inside JSON it is text for a column cast to text. Parse
 this text when reading rather than cast the value to text inside the array:
