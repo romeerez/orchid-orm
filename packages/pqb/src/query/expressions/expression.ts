@@ -1,5 +1,6 @@
 import {
   EmptyObject,
+  escapeTemplateLiteral,
   pushOrNewArrayToObjectImmutable,
   RecordUnknown,
 } from '../../utils';
@@ -171,9 +172,9 @@ export const templateLiteralSQLToCode = (sql: TemplateLiteralArgs): string => {
   const parts = sql[0];
   let i = 0;
   for (let last = parts.length - 1; i < last; i++) {
-    code += parts[i] + `\${${sql[i + 1]}}`;
+    code += escapeTemplateLiteral(parts[i]) + `\${${sql[i + 1]}}`;
   }
-  code += parts[i];
+  code += escapeTemplateLiteral(parts[i]);
 
   return code + '`';
 };

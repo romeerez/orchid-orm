@@ -1,5 +1,10 @@
 import { Query } from '../query/query';
-import { emptyObject, RecordString, RecordUnknown } from '../utils';
+import {
+  emptyObject,
+  RecordString,
+  RecordUnknown,
+  singleQuote,
+} from '../utils';
 import {
   Expression,
   RawSQLValues,
@@ -1775,7 +1780,7 @@ export abstract class Column {
             raw: string;
             values?: RawSQLValues;
           };
-          sql += `({ raw: '${raw.replace(/'/g, "\\'")}'${
+          sql += `({ raw: ${singleQuote(raw)}${
             values ? `, values: ${JSON.stringify(values)}` : ''
           } })`;
         }

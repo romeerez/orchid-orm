@@ -1096,6 +1096,12 @@ describe('column type', () => {
       );
     });
 
+    it('should escape the raw argument in toCode', () => {
+      const sql = column.generated({ raw: "a ~ '\\d'" }).data.generated!;
+
+      expect(sql.toCode()).toBe(".generated({ raw: 'a ~ \\'\\\\d\\'' })");
+    });
+
     const table = testDb(
       'table',
       (t) => ({

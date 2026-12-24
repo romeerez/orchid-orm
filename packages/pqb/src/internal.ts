@@ -310,6 +310,7 @@ export {
 export {
   Expression,
   isExpression,
+  templateLiteralSQLToCode,
   ValExpression,
   type TemplateLiteralArgs,
 } from './index';

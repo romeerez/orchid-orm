@@ -172,11 +172,20 @@ export const singleQuote = (s: string) => {
 };
 
 /**
+ * For code generation: escape text for use inside a template literal.
+ * @param s - string to escape
+ */
+export const escapeTemplateLiteral = (s: string) => {
+  // JS reads an unescaped `\r` in a template literal as `\n`
+  return s.replace(/\\|`|\$(?={)/g, '\\$&').replaceAll('\r', '\\r');
+};
+
+/**
  * For code generation: quote string with a backtick, escape characters.
  * @param s - string to quote
  */
 export const backtickQuote = (s: string) => {
-  return `\`${s.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``;
+  return `\`${escapeTemplateLiteral(s)}\``;
 };
 
 /**

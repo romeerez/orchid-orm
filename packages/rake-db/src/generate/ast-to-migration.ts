@@ -22,6 +22,7 @@ import {
   toArray,
   exhaustive,
   rawSqlToCode,
+  templateLiteralSQLToCode,
 } from 'pqb/internal';
 import { quoteSchemaTable } from '../common';
 import { astToGenerateItems } from './ast-to-generate-items';
@@ -950,21 +951,13 @@ const addViewSqlCode = (
   sqlAst: RakeDbAst.View['sql'] | RakeDbAst.MaterializedView['sql'],
 ) => {
   if (!sqlAst._values) {
-    const raw = sqlAst._sql;
-    let sql;
-    if (typeof raw === 'string') {
-      sql = raw;
-    } else {
-      sql = '';
-      const parts = raw[0];
-      const last = parts.length - 1;
-      for (let i = 0; i < last; i++) {
-        sql += parts[i] + `\${${raw[i + 1]}}`;
-      }
-      sql += parts[last];
-    }
-
-    addCode(code, backtickQuote(sql));
+    const sql = sqlAst._sql;
+    addCode(
+      code,
+      typeof sql === 'string'
+        ? backtickQuote(sql)
+        : templateLiteralSQLToCode(sql),
+    );
   } else {
     addCode(code, rawSqlToCode(sqlAst, 'db'));
   }

@@ -337,6 +337,7 @@ export {
 export {
   Expression,
   isExpression,
+  templateLiteralSQLToCode,
   type TemplateLiteralArgs,
 } from './query/expressions/expression';
 

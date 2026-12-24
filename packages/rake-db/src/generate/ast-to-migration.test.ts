@@ -1236,6 +1236,23 @@ change(async (db) => {
       );
     });
 
+    it('should escape view SQL and preserve interpolations', () => {
+      const result = act([
+        {
+          ...view,
+          options: {},
+          sql: raw`SELECT '\\d\`\${x}' LIMIT ${1}`,
+        },
+      ]);
+
+      expectResult(
+        result,
+        template(
+          "  await db.createView('custom.view', `SELECT '\\\\d\\`\\${x}' LIMIT ${1}`);",
+        ),
+      );
+    });
+
     it('should create view with sql values', () => {
       const result = act([
         { ...view, sql: raw({ raw: '$a' }).values({ a: 1 }) },
