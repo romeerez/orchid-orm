@@ -19,7 +19,10 @@ import {
   SqlSessionState,
   TransactionAdapter,
 } from '../../adapters/adapter';
-import { sqlSessionContextGetStateFromAsyncState } from '../../adapters/features/sql-session-context';
+import {
+  sqlSessionContextGetStateFromAsyncState,
+  sqlSessionContextHasState,
+} from '../../adapters/features/sql-session-context';
 import {
   callWithThis,
   commitSql,
@@ -880,6 +883,21 @@ const setCatchingSavepoint = (
     : undefined;
 };
 
+const sendQuery = (
+  adapter: Adapter,
+  method: 'query' | 'arrays',
+  sql: SingleSql,
+  sqlSessionState: SqlSessionState | undefined,
+): Promise<QueryResult> =>
+  sql.prepare
+    ? adapter[method as 'query'](
+        sql.text,
+        sql.values,
+        sqlSessionState,
+        sql.prepare,
+      )
+    : adapter[method as 'query'](sql.text, sql.values, sqlSessionState);
+
 /**
  * Executes a query and in the case there are rows, but nothing was selected,
  * it populates the response with empty objects,
@@ -894,58 +912,43 @@ const execQuery = (
   releasingSavepoint: ThenSavepointState | undefined,
   sqlSessionState: SqlSessionState | undefined,
 ) => {
-  const prepare = sql.prepare;
+  const send = () => sendQuery(adapter, method, sql, sqlSessionState);
+
   let promise: Promise<QueryResult>;
   if (startingSavepoint) {
+    const { transactionAdapter } = startingSavepoint;
     if (releasingSavepoint) {
-      promise = startingSavepoint.transactionAdapter
-        .savepoint(startingSavepoint.name, log, () => {
-          return prepare
-            ? (promise = adapter[method as 'query'](
-                sql.text,
-                sql.values,
-                sqlSessionState,
-                prepare,
-              ))
-            : (promise = adapter[method as 'query'](
-                sql.text,
-                sql.values,
-                sqlSessionState,
-              ));
-        })
-        .catch((err) => {
-          // starting the savepoint rejects without the SQL of the query
-          if (err instanceof TransactionEndedError) err.sql ??= sql.text;
-          throw err;
-        });
-    } else {
-      promise = prepare
-        ? startingSavepoint.transactionAdapter.hackySavepoint(
-            startingSavepoint,
-            sql.text,
-            sql.values,
-            method === 'arrays',
-            prepare,
-            log,
-          )
-        : startingSavepoint.transactionAdapter.hackySavepoint(
-            startingSavepoint,
-            sql.text,
-            sql.values,
-            method === 'arrays',
-            undefined,
-            log,
-          );
-    }
-  } else {
-    promise = prepare
-      ? adapter[method as 'query'](
-          sql.text,
-          sql.values,
-          sqlSessionState,
-          prepare,
+      promise = transactionAdapter.savepoint(startingSavepoint.name, log, send);
+    } else if (sqlSessionContextHasState(sqlSessionState)) {
+      // `hackySavepoint` runs a single statement and can't set the role and config for it
+      promise = transactionAdapter
+        .hackySavepoint(
+          startingSavepoint,
+          'SELECT 1',
+          undefined,
+          undefined,
+          undefined,
+          log,
         )
-      : adapter[method as 'query'](sql.text, sql.values, sqlSessionState);
+        .then(send);
+    } else {
+      promise = transactionAdapter.hackySavepoint(
+        startingSavepoint,
+        sql.text,
+        sql.values,
+        method === 'arrays',
+        sql.prepare,
+        log,
+      );
+    }
+
+    promise = promise.catch((err) => {
+      // starting the savepoint rejects without the SQL of the query
+      if (err instanceof TransactionEndedError) err.sql = sql.text;
+      throw err;
+    });
+  } else {
+    promise = send();
   }
 
   if (!startingSavepoint && releasingSavepoint) {
