@@ -1,5 +1,11 @@
 # pqb
 
+## 0.73.57
+
+### Patch Changes
+
+- efd66488: Fix nested `get`, `getOptional`, and `pluck` returning `'{'` for enums and other types whose arrays the driver returns as text (#949)
+
 ## 0.73.56
 
 ### Patch Changes

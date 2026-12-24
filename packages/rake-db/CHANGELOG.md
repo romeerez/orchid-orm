@@ -1,5 +1,13 @@
 # rake-db
 
+## 2.37.69
+
+### Patch Changes
+
+- f10fcd62: Fix `transaction: 'per-migration'` applying a migration but failing to save its version on postgres.js v4 and Bun (#1003)
+- Updated dependencies [efd66488]
+  - pqb@0.73.57
+
 ## 2.37.68
 
 ### Patch Changes

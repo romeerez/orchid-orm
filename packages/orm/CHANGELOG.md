@@ -1,5 +1,16 @@
 # orchid-orm
 
+## 1.78.69
+
+### Patch Changes
+
+- efd66488: Fix nested `get`, `getOptional`, and `pluck` returning `'{'` for enums and other types whose arrays the driver returns as text (#949)
+- f10fcd62: Fix `transaction: 'per-migration'` applying a migration but failing to save its version on postgres.js v4 and Bun (#1003)
+- Updated dependencies [efd66488]
+- Updated dependencies [f10fcd62]
+  - pqb@0.73.57
+  - rake-db@2.37.69
+
 ## 1.78.68
 
 ### Patch Changes

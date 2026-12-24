@@ -1,6 +1,6 @@
 {
   "name": "orchid-orm",
-  "version": "1.78.68",
+  "version": "1.78.69",
   "description": "Postgres ORM",
   "keywords": [
     "orm",
