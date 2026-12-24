@@ -162,6 +162,32 @@ describe('then', () => {
         }
       });
 
+      it('should apply setConfig of withOptions to the mutation', async () => {
+        const id = await createPost();
+
+        const body = await db.$transaction(async () => {
+          await db.$withOptions(
+            { setConfig: { 'app.body': 'from setConfig' } },
+            async () => {
+              await db.post
+                .find(id)
+                .select({ user: (q) => q.user.select('Name') })
+                .update({
+                  Body: () =>
+                    sql`current_setting('app.body', true)`.type((t) =>
+                      t.text(),
+                    ),
+                })
+                .catch(noop);
+            },
+          );
+
+          return db.post.get('Body').find(id);
+        });
+
+        expect(body).toBe('from setConfig');
+      });
+
       it('should roll back the savepoint when the relation query fails', async () => {
         const id = await createPost();
 
@@ -483,6 +509,33 @@ describe('batch queries', () => {
     ]);
 
     expect(result).toEqual([0, 1, 2]);
+  });
+
+  it('should apply setConfig of withOptions to all queries of a caught batch', async () => {
+    const Table = testDb(
+      'tmp.then',
+      (t) => ({
+        num: t.integer().primaryKey(),
+      }),
+      undefined,
+      {
+        schema: undefined,
+      },
+    );
+
+    const result = await Table.transaction(() =>
+      Table.withOptions({ setConfig: { 'app.scope': 'batch' } }, async () =>
+        Table.select({
+          scope: testDb.sql`current_setting('app.scope', true)`.type((t) =>
+            t.text(),
+          ),
+        })
+          .insertMany([{ num: 0 }, { num: 1 }, { num: 2 }])
+          .recoverable(),
+      ),
+    );
+
+    expect(result).toEqual(Array(3).fill({ scope: 'batch' }));
   });
 
   // out of the integer range

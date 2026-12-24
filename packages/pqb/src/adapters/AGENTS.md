@@ -7,6 +7,22 @@ that setting as `''` rather than `NULL`. Assertions that a setting did not leak
 out of a transaction must treat `''` and `NULL` as unset, because the pool may
 run the follow-up query on that connection or on a fresh one.
 
+## Session context of queries in a transaction
+
+Queries of a transaction share a connection. Set `role` and `setConfig` of
+`withOptions`, run the query, and restore them without awaiting in between;
+otherwise, a concurrent query can inherit the role or settings of another one.
+
+Use transaction-local settings only: `SET ROLE` and `set_config(..., false)`
+outlive `COMMIT` on the pooled connection, giving the role and tenant to whoever
+takes it next.
+
+A failed query aborts the transaction, so restoring fails as well: reject with
+the error of the query.
+
+Exercise it with parallel queries on a pool of one connection, and check the
+connection after the transaction as well.
+
 ## Queries after the end of a transaction
 
 Reject them in the transaction adapter. Don't rely on the drivers: node-postgres

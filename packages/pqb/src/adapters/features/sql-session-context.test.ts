@@ -9,6 +9,7 @@ import {
 } from './sql-session-context';
 import { orchidORMWithAdapter } from 'orchid-orm';
 import { AdapterClass } from '../adapter';
+import { noop } from '../../utils';
 
 describe('adapter.utils', () => {
   describe('sqlSessionContextComputeSetup', () => {
@@ -557,6 +558,77 @@ describe('storage', () => {
           expect(result.rows[0][1]).toBe('tenant123');
         },
       );
+    });
+
+    describe('inside a transaction', () => {
+      // a pool of one connection, so queries after a transaction show what it left there
+      const getContext = async () => {
+        const { rows } = await db.$query`
+          SELECT
+            current_role AS role,
+            nullif(current_setting('app.scope', true), '') AS scope
+        `;
+        return rows[0];
+      };
+
+      it('should isolate role and setConfig of parallel queries', async () => {
+        const initial = await getContext();
+        const trx = { role: 'app-user', scope: 'trx' };
+
+        const contexts = await db.$transaction(
+          { role: trx.role, setConfig: { 'app.scope': trx.scope } },
+          async () => [
+            ...(await Promise.all([
+              db.$withOptions(
+                {
+                  role: initial.role as string,
+                  setConfig: { 'app.scope': '1' },
+                },
+                getContext,
+              ),
+              db.$withOptions({ setConfig: { 'app.scope': '2' } }, getContext),
+              getContext(),
+            ])),
+            await getContext(),
+          ],
+        );
+
+        expect(contexts).toEqual([
+          { role: initial.role, scope: '1' },
+          { ...trx, scope: '2' },
+          trx,
+          trx,
+        ]);
+        expect(await getContext()).toEqual(initial);
+      });
+
+      it('should not leave role and setConfig on the connection when withOptions outlives the transaction', async () => {
+        const initial = await getContext();
+        let late: Promise<unknown> | undefined;
+
+        await db.$transaction(async () => {
+          late = db
+            .$withOptions(
+              { role: 'app-user', setConfig: { 'app.scope': 'late' } },
+              getContext,
+            )
+            .catch(noop);
+        });
+        const next = await getContext();
+        await late;
+
+        expect(next).toEqual(initial);
+      });
+
+      it('should reject with the error of the failed query', async () => {
+        await expect(
+          db.$transaction(() =>
+            db.$withOptions({ role: 'app-user' }, async () => {
+              await db.$query`SELECT 1 / 0`;
+            }),
+          ),
+        ).rejects.toThrow('division by zero');
+      });
     });
   });
 });

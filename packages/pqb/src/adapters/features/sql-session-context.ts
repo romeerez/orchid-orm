@@ -3,6 +3,7 @@ import { NestedSqlSessionError } from '../../query/errors';
 import { type PickQueryQ } from '../../query/pick-query-types';
 import { type QueryResult } from '../adapter';
 import { quoteIdentifier } from '../../utils';
+import { escapeString } from '../../quote';
 
 export interface SqlSessionState {
   /**
@@ -227,4 +228,50 @@ export const sqlSessionContextExecute = async <T extends QueryResult>(
 
     await Promise.all(cleanupPromises);
   }
+};
+
+/**
+ * Runs a query of a transaction with the given role and config, and restores the previous ones.
+ *
+ * Queries of a transaction share a connection, so the statements are sent without waiting for each other:
+ * otherwise, a parallel query could run between them with a wrong role or config.
+ * Postgres keeps the previous values in transaction-local settings, so restoring needs no round trip to read them.
+ * The `orchid_orm_internal` prefix of these settings is reserved.
+ */
+export const sqlSessionContextExecuteInTransaction = async <
+  T extends QueryResult,
+>(
+  query: SqlSessionContextQueryFn,
+  { role, setConfig }: SqlSessionState,
+  mainQuery: () => Promise<T>,
+): Promise<T> => {
+  const settings: [name: string, value: unknown][] = [];
+  if (role !== undefined) settings.push(['role', role]);
+  if (setConfig) settings.push(...Object.entries(setConfig));
+  if (!settings.length) return mainQuery();
+
+  // Restoring goes in the reverse order: a later setting can change the same parameter,
+  // and the role set before a parameter may be required to change it.
+  let setup = '';
+  let restore = '';
+  for (let i = 0; i < settings.length; i++) {
+    const name = escapeString(settings[i][0]);
+    const value = escapeString(`${settings[i][1]}`);
+    const saved = `'orchid_orm_internal.saved_${i}'`;
+    setup += `SELECT set_config(${saved}, current_setting(${name}, true), true); SELECT set_config(${name}, ${value}, true);`;
+    restore = `SELECT set_config(${name}, current_setting(${saved}, true), true);${restore}`;
+  }
+
+  const results = await Promise.allSettled([
+    query(setup),
+    mainQuery(),
+    query(restore),
+  ]);
+
+  // a failed statement aborts the transaction and fails the following ones, the first error is the cause
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+
+  return (results[1] as PromiseFulfilledResult<T>).value;
 };

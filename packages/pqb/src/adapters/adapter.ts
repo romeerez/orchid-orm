@@ -25,6 +25,7 @@ import {
 import {
   sqlSessionContextComputeSetup,
   sqlSessionContextExecute,
+  sqlSessionContextExecuteInTransaction,
   SqlSessionContextSetupResult,
   SqlSessionState,
 } from './features/sql-session-context';
@@ -527,19 +528,7 @@ export class TransactionAdapterClass implements TransactionAdapter {
     sqlSessionState?: SqlSessionState,
     prepare?: true,
   ): Promise<QueryResult<T>> {
-    if (this.ended) return Promise.reject(new TransactionEndedError(text));
-
-    const setup = sqlSessionContextComputeSetup(sqlSessionState);
-
-    return runQueryHandleSetupAndCleanup<QueryResult<T>>(
-      this.driverAdapter,
-      this.client,
-      text,
-      values,
-      setup,
-      undefined,
-      prepare,
-    );
+    return this.runQuery(text, values, sqlSessionState, undefined, prepare);
   }
 
   // make a query to get rows as array of column values
@@ -553,19 +542,29 @@ export class TransactionAdapterClass implements TransactionAdapter {
     sqlSessionState?: SqlSessionState,
     prepare?: true,
   ): Promise<QueryResult<R>> {
+    return this.runQuery(text, values, sqlSessionState, true, prepare);
+  }
+
+  private runQuery<T>(
+    text: string,
+    values: unknown[] | undefined,
+    sqlSessionState: SqlSessionState | undefined,
+    arraysMode: boolean | undefined,
+    prepare: true | undefined,
+  ): Promise<QueryResult<T>> {
     if (this.ended) return Promise.reject(new TransactionEndedError(text));
 
-    const setup = sqlSessionContextComputeSetup(sqlSessionState);
+    const { driverAdapter, client } = this;
+    const mainQuery = () =>
+      driverAdapter.queryClient<T>(client, text, values, arraysMode, prepare);
 
-    return runQueryHandleSetupAndCleanup<QueryResult<R>>(
-      this.driverAdapter,
-      this.client,
-      text,
-      values,
-      setup,
-      true,
-      prepare,
-    );
+    return sqlSessionState
+      ? sqlSessionContextExecuteInTransaction(
+          (text) => driverAdapter.queryClient(client, text),
+          sqlSessionState,
+          mainQuery,
+        )
+      : mainQuery();
   }
 
   clone(params?: AdapterConfigBase): Adapter {
