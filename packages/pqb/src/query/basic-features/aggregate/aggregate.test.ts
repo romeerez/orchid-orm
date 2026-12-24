@@ -134,6 +134,19 @@ describe('aggregate', () => {
       );
     });
 
+    it('should support filterOr', () => {
+      expectSql(
+        db.user
+          .count('Name', {
+            filter: { Name: 'Ann' },
+            filterOr: [{ Name: 'Bob' }],
+          })
+          .toSQL(),
+        'SELECT count("User"."name") FILTER (WHERE "User"."name" = $1 OR "User"."name" = $2) FROM "schema"."user" "User"',
+        ['Ann', 'Bob'],
+      );
+    });
+
     describe('over', () => {
       it('should support partitionBy', () => {
         expectSql(

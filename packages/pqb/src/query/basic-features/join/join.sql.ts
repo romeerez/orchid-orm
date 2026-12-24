@@ -3,7 +3,12 @@ import {
   rawOrColumnToSql,
 } from '../../sql/column-to-sql';
 import { IsQuery, Query } from '../../query';
-import { whereToSql } from '../where/where.sql';
+import {
+  ConditionSql,
+  conditionToSql,
+  joinConditions,
+  whereToSql,
+} from '../where/where.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
 import { JoinedShapes } from '../../query-data';
 import { RawSql } from '../../expressions/raw-sql';
@@ -144,7 +149,7 @@ type ItemOf2Or3Length =
 
 interface SqlJoinItem {
   target: string;
-  on?: string;
+  on?: ConditionSql;
 }
 
 export const processJoinItem = (
@@ -163,7 +168,7 @@ export const processJoinItem = (
   groupConditions?: boolean,
 ): SqlJoinItem => {
   let target: string;
-  let on: string | undefined;
+  let on: ConditionSql | undefined;
 
   const forbidLateral = 'u' in args;
 
@@ -332,13 +337,10 @@ export const processJoinItem = (
         },
         joinAs,
       );
-      if (whereSql) {
-        if (groupConditions && on) {
-          return { target, on: `(${on}) AND (${whereSql})` };
-        }
-        if (on) on += ` AND ${whereSql}`;
-        else on = whereSql;
-      }
+      on =
+        groupConditions && on && whereSql
+          ? `(${conditionToSql(on)}) AND (${conditionToSql(whereSql)})`
+          : joinConditions(on, whereSql);
     }
   }
 
@@ -574,7 +576,7 @@ export const pushJoinSql = (
       else if (type === 'FULL JOIN') type = 'LEFT JOIN';
     }
 
-    const sql = `${type} ${target} ON ${on}`;
+    const sql = `${type} ${target} ON ${conditionToSql(on)}`;
 
     if (joinSet) {
       if (joinSet.has(sql)) continue;

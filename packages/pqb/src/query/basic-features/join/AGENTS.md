@@ -30,3 +30,9 @@ A joined query that is not wrapped into a sub-query, such as the source of
 arguments and in the join callback, by its `selectShape`, not by the table
 shape. Cover it with a query whose `FROM` is replaced, such as a `fromSql`
 query built on a table with a renamed column.
+
+Every condition that is joined with others by `AND` must be in parentheses when
+it has a top-level `OR`; otherwise one branch bypasses the other conditions, and
+`delete` or `updateFrom` changes unrelated records. A condition without `OR` or
+with nothing to combine keeps its SQL without extra parentheses. Test it on
+real records, with one that only the bypassing branch can match.

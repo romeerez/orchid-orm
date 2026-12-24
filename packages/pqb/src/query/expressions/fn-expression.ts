@@ -1,7 +1,11 @@
 import { Query, SetQueryReturnsColumnOrThrow } from '../query';
 import { columnToSql, joinedValueToSql } from '../sql/column-to-sql';
 import { OrderItem, pushOrderBySql } from '../basic-features/order/order.sql';
-import { WhereItem, whereToSql } from '../basic-features/where/where.sql';
+import {
+  conditionToSql,
+  WhereItem,
+  whereToSql,
+} from '../basic-features/where/where.sql';
 import { windowToSql } from '../basic-features/window/window.sql';
 import { extendQuery } from '../query.utils';
 import { Column } from '../../columns';
@@ -162,7 +166,7 @@ export class FnExpression<
         quotedAs,
       );
       if (whereSql) {
-        sql.push(` FILTER (WHERE ${whereSql})`);
+        sql.push(` FILTER (WHERE ${conditionToSql(whereSql)})`);
       }
     }
 

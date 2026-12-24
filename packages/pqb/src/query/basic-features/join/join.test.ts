@@ -9,6 +9,7 @@ import {
   ChatData,
   db,
   expectSql,
+  ProfileData,
   ProfileSelectAll,
   ProfileSelectAllWithTable,
   testDb,
@@ -87,6 +88,26 @@ describe('using db', () => {
     expect(res).toEqual([{ updatedAt: expect.any(Date) }]);
   });
 
+  it('should ignore duplicated joins when only one has an empty filter', () => {
+    expectSql(
+      db.user
+        .join(Message, (q) =>
+          q.on('AuthorId', 'User.Id').orOn('Text', 'User.Name'),
+        )
+        .join(Message.where({ Text: undefined }), (q) =>
+          q.on('AuthorId', 'User.Id').orOn('Text', 'User.Name'),
+        )
+        .select('Name')
+        .toSQL(),
+      `
+        SELECT "User"."name" "Name"
+        FROM ${quotedUser}
+        JOIN ${quotedMessage}
+          ON "Message"."author_id" = "User"."id" OR "Message"."text" = "User"."name"
+      `,
+    );
+  });
+
   it('should properly reference de-duplicated join value in get', async () => {
     await insertMessage();
 
@@ -158,6 +179,72 @@ describe('using db', () => {
     );
 
     expect(await q).toEqual([{ Name: UserData.Name, points: 10 }]);
+  });
+
+  it('should group `orWhere` conditions of the joined query (#956)', async () => {
+    await db.user.insert({ ...UserData, Name: 'Ann' });
+    const UserId = await db.user.get('Id').insert({ ...UserData, Name: 'Bob' });
+    await db.profile.insert({ ...ProfileData, UserId, Bio: 'writer' });
+
+    const profiles = db.profile
+      .where({ Bio: 'actor' })
+      .orWhere({ Bio: 'writer' });
+
+    const q = db.user.join(profiles, 'UserId', 'User.Id').select('Name');
+
+    expectSql(
+      [
+        q.toSQL(),
+        db.user
+          .join(profiles, (q) => q.on('UserId', 'User.Id'))
+          .select('Name')
+          .toSQL(),
+      ],
+      `
+        SELECT "User"."name" "Name"
+        FROM ${quotedUser}
+        JOIN ${quotedProfile}
+          ON "Profile"."user_id" = "User"."id"
+         AND ("Profile"."bio" = $1 OR "Profile"."bio" = $2)
+      `,
+      ['actor', 'writer'],
+    );
+
+    expect(await q).toEqual([{ Name: 'Bob' }]);
+
+    expect(
+      await db.user
+        .leftJoin(profiles, 'UserId', 'User.Id')
+        .select('Name', 'Profile.Bio')
+        .order('Name'),
+    ).toEqual([
+      { Name: 'Ann', Bio: null },
+      { Name: 'Bob', Bio: 'writer' },
+    ]);
+  });
+
+  it('should group `orOn` conditions of the callback with soft delete (#956)', async () => {
+    await insertMessage();
+    await db.message.all().delete();
+
+    const q = db.user
+      .join(db.message, (q) =>
+        q.on('AuthorId', 'User.Id').orOn('Text', 'User.Name'),
+      )
+      .select('Name');
+
+    expectSql(
+      q.toSQL(),
+      `
+        SELECT "User"."name" "Name"
+        FROM ${quotedUser}
+        JOIN ${quotedMessage}
+          ON ("Message"."author_id" = "User"."id" OR "Message"."text" = "User"."name")
+         AND ("Message"."deleted_at" IS NULL)
+      `,
+    );
+
+    expect(await q).toEqual([]);
   });
 });
 

@@ -1,5 +1,11 @@
 import { makeReturningSql } from './insert.sql';
-import { pushWhereStatementSql, whereToSql } from '../where/where.sql';
+import {
+  ConditionSql,
+  conditionToSql,
+  joinConditions,
+  pushWhereStatementSql,
+  whereToSql,
+} from '../where/where.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
 import {
   QueryData,
@@ -229,7 +235,7 @@ const pushUpdateFromSql = (
   q: QueryData,
   quotedAs: string,
   updateFrom: JoinItemArgs,
-): string | undefined => {
+): ConditionSql | undefined => {
   const { target, on } = processJoinItem(ctx, query, q, updateFrom, quotedAs);
 
   ctx.sql.push(`FROM ${target}`);
@@ -249,16 +255,14 @@ const pushUpdateFromSql = (
       );
 
       if (joinSet) {
-        const key = `${item.type}${target}${on}`;
+        const key = `${item.type}${target}${on && conditionToSql(on)}`;
         if (joinSet.has(key)) continue;
         joinSet.add(key);
       }
 
       ctx.sql.push(`${item.type} ${target} ON true`);
 
-      if (on) {
-        fromWhereSql = fromWhereSql ? fromWhereSql + ' AND ' + on : on;
-      }
+      fromWhereSql = joinConditions(fromWhereSql, on);
     }
   }
 
@@ -271,7 +275,7 @@ const pushUpdateWhereSql = (
   q: QueryData,
   quotedAs: string,
   from?: unknown,
-  fromWhereSql?: string,
+  fromWhereSql?: ConditionSql,
 ): void => {
   const checkIfHasExplicitWhere: { value?: true } | undefined =
     q.all || from ? undefined : {};
@@ -291,13 +295,9 @@ const pushUpdateWhereSql = (
     );
   }
 
-  const whereSql = mainWhereSql
-    ? fromWhereSql
-      ? mainWhereSql + ' AND ' + fromWhereSql
-      : mainWhereSql
-    : fromWhereSql;
+  const whereSql = joinConditions(mainWhereSql, fromWhereSql);
   if (whereSql) {
-    ctx.sql.push('WHERE', whereSql);
+    ctx.sql.push('WHERE', conditionToSql(whereSql));
   }
 };
 

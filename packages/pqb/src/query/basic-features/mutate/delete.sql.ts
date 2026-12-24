@@ -1,4 +1,10 @@
-import { pushWhereStatementSql } from '../where/where.sql';
+import {
+  ConditionSql,
+  conditionToSql,
+  groupOr,
+  joinConditions,
+  whereToSql,
+} from '../where/where.sql';
 import { makeReturningSql } from './insert.sql';
 import { processJoinItem } from '../join/join.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
@@ -68,10 +74,9 @@ export const pushDeleteSql = (
     };
   }
 
-  let conditions: string | undefined;
+  let conditions: ConditionSql | undefined;
   if (join?.length) {
     const targets: string[] = [];
-    const ons: string[] = [];
 
     const joinSet = join.length > 1 ? new Set<string>() : null;
 
@@ -90,27 +95,38 @@ export const pushDeleteSql = (
 
       const join = processJoinItem(ctx, query, q, item.args, quotedAs);
 
-      const key = `${join.target}${join.on}`;
+      const key = `${join.target}${join.on && conditionToSql(join.on)}`;
       if (joinSet) {
         if (joinSet.has(key)) continue;
         joinSet.add(key);
       }
       targets.push(join.target);
-      if (join.on) ons.push(join.on);
+      conditions = joinConditions(conditions, join.on);
     }
 
     if (targets.length) {
       ctx.sql.push(`USING ${targets.join(', ')}`);
     }
-
-    conditions = ons.join(' AND ');
   }
 
   let checkIfHasExplicitWhere: { value?: boolean } | undefined;
 
   if (!selectRelations?.movedWhereToCte) {
     checkIfHasExplicitWhere = {};
-    pushWhereStatementSql(ctx, query, q, quotedAs, checkIfHasExplicitWhere);
+    const whereSql = whereToSql(
+      ctx,
+      query,
+      q,
+      quotedAs,
+      undefined,
+      checkIfHasExplicitWhere,
+    );
+    if (whereSql) {
+      ctx.sql.push(
+        'WHERE',
+        conditions ? groupOr(whereSql) : conditionToSql(whereSql),
+      );
+    }
   }
 
   if (conditions) {
@@ -118,9 +134,9 @@ export const pushDeleteSql = (
       !selectRelations?.movedWhereToCte &&
       (q.and?.length || q.or?.length || q.scopes)
     ) {
-      ctx.sql.push('AND', conditions);
+      ctx.sql.push('AND', groupOr(conditions));
     } else {
-      ctx.sql.push('WHERE', conditions);
+      ctx.sql.push('WHERE', conditionToSql(conditions));
     }
   } else if (!q.all && !checkIfHasExplicitWhere?.value) {
     throw new OrchidOrmInternalError(

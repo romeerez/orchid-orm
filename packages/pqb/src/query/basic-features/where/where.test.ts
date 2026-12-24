@@ -4,6 +4,7 @@ import {
   db,
   expectSql,
   PostData,
+  ProfileData,
   sql,
   UserData,
   UserSelectAll,
@@ -531,6 +532,77 @@ describe('whereExists', () => {
 
     expect(q2.toSQL()).toEqual(sql);
     expect(q3.toSQL()).toEqual(sql);
+  });
+
+  describe('`OR` conditions (#956)', () => {
+    useTestDatabase();
+
+    // Ann has no profile
+    beforeEach(async () => {
+      await db.user.insert({ ...UserData, Name: 'Ann' });
+      const UserId = await db.user
+        .get('Id')
+        .insert({ ...UserData, Name: 'Bob' });
+      await db.profile.insert({ ...ProfileData, UserId, Bio: 'writer' });
+    });
+
+    it('should group conditions of the provided query', async () => {
+      const profiles = db.profile
+        .where({ Bio: 'actor' })
+        .orWhere({ Bio: 'writer' });
+
+      const q = db.user
+        .whereExists(profiles, 'UserId', 'User.Id')
+        .select('Name');
+
+      expectSql(
+        q.toSQL(),
+        `
+          SELECT "User"."name" "Name" FROM "schema"."user" "User"
+          WHERE EXISTS (
+            SELECT 1 FROM "schema"."profile" "Profile"
+            WHERE "Profile"."user_id" = "User"."id"
+              AND ("Profile"."bio" = $1 OR "Profile"."bio" = $2)
+          )
+        `,
+        ['actor', 'writer'],
+      );
+
+      expect(await q).toEqual([{ Name: 'Bob' }]);
+      expect(
+        await db.user
+          .whereNotExists(profiles, 'UserId', 'User.Id')
+          .pluck('Name'),
+      ).toEqual(['Ann']);
+    });
+
+    it('should group conditions of the callback', async () => {
+      const q = db.user.whereExists(db.profile.where({ Bio: 'actor' }), (q) =>
+        q.on('UserId', 'User.Id').orOn('ProfileKey', 'User.UserKey'),
+      );
+
+      expect(await q.pluck('Name')).toEqual([]);
+    });
+
+    it('should not add parentheses to the only condition', () => {
+      const q = db.user
+        .whereExists(db.profile, (q) =>
+          q.on('UserId', 'User.Id').orOn('ProfileKey', 'User.UserKey'),
+        )
+        .select('Name');
+
+      expectSql(
+        q.toSQL(),
+        `
+          SELECT "User"."name" "Name" FROM "schema"."user" "User"
+          WHERE EXISTS (
+            SELECT 1 FROM "schema"."profile" "Profile"
+            WHERE "Profile"."user_id" = "User"."id"
+              OR "Profile"."profile_key" = "User"."user_key"
+          )
+        `,
+      );
+    });
   });
 
   describe('joins', () => {

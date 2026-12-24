@@ -3,6 +3,7 @@ import {
   assertType,
   db,
   expectSql,
+  ProfileData,
   useTestDatabase,
   UserData,
   UserDefaultSelect,
@@ -277,6 +278,152 @@ describe('delete', () => {
     assertType<Awaited<typeof query>, UserDefaultSelect[]>();
 
     expectQueryNotMutated(q);
+  });
+
+  describe('join with `OR` conditions (#956)', () => {
+    beforeEach(async () => {
+      for (const [Name, Bio] of [
+        ['Ann', 'actor'],
+        ['Bob', 'writer'],
+      ]) {
+        const UserId = await db.user.get('Id').insert({ ...UserData, Name });
+        await db.profile.insert({ ...ProfileData, UserId, Bio });
+      }
+    });
+
+    it('should group conditions of the main query and of the joined query', async () => {
+      const q = db.profile
+        .where({ Bio: 'actor' })
+        .orWhere({ Bio: 'writer' })
+        .join(
+          db.user.where({ Name: 'Carl' }).orWhere({ Name: 'Bob' }),
+          'Id',
+          'Profile.UserId',
+        )
+        .select('Bio')
+        .delete();
+
+      expectSql(
+        q.toSQL(),
+        `
+          DELETE FROM "schema"."profile" "Profile"
+          USING "schema"."user" "User"
+          WHERE ("Profile"."bio" = $3 OR "Profile"."bio" = $4)
+            AND "User"."id" = "Profile"."user_id"
+            AND ("User"."name" = $1 OR "User"."name" = $2)
+          RETURNING "Profile"."bio" "Bio"
+        `,
+        ['Carl', 'Bob', 'actor', 'writer'],
+      );
+
+      expect(await q).toEqual([{ Bio: 'writer' }]);
+      expect(await db.profile.pluck('Bio')).toEqual(['actor']);
+    });
+
+    it('should group conditions of the callback', async () => {
+      const q = db.profile
+        .where({ Bio: 'actor' })
+        .join(db.user, (q) =>
+          q.on('Id', 'Profile.UserId').orOn('UserKey', 'Profile.ProfileKey'),
+        )
+        .select('Bio')
+        .delete();
+
+      expectSql(
+        q.toSQL(),
+        `
+          DELETE FROM "schema"."profile" "Profile"
+          USING "schema"."user" "User"
+          WHERE "Profile"."bio" = $1
+            AND ("User"."id" = "Profile"."user_id" OR "User"."user_key" = "Profile"."profile_key")
+          RETURNING "Profile"."bio" "Bio"
+        `,
+        ['actor'],
+      );
+
+      expect(await q).toEqual([{ Bio: 'actor' }]);
+      expect(await db.profile.pluck('Bio')).toEqual(['writer']);
+    });
+
+    it('should group conditions of several joins', async () => {
+      const q = db.profile
+        .all()
+        .join(db.user, (q) =>
+          q.on('Id', 'Profile.UserId').orOn('UserKey', 'Profile.ProfileKey'),
+        )
+        .join(
+          db.user.as('other').where({ Name: 'Bob' }),
+          'other.Id',
+          'Profile.UserId',
+        )
+        .select('Bio')
+        .delete();
+
+      expectSql(
+        q.toSQL(),
+        `
+          DELETE FROM "schema"."profile" "Profile"
+          USING "schema"."user" "User", "schema"."user" "other"
+          WHERE ("User"."id" = "Profile"."user_id" OR "User"."user_key" = "Profile"."profile_key")
+            AND "other"."id" = "Profile"."user_id"
+            AND "other"."name" = $1
+          RETURNING "Profile"."bio" "Bio"
+        `,
+        ['Bob'],
+      );
+
+      expect(await q).toEqual([{ Bio: 'writer' }]);
+      expect(await db.profile.pluck('Bio')).toEqual(['actor']);
+    });
+
+    it('should not add parentheses to the only condition', () => {
+      expectSql(
+        db.profile
+          .all()
+          .join(db.user, (q) =>
+            q.on('Id', 'Profile.UserId').orOn('UserKey', 'Profile.ProfileKey'),
+          )
+          .delete()
+          .toSQL(),
+        `
+          DELETE FROM "schema"."profile" "Profile"
+          USING "schema"."user" "User"
+          WHERE "User"."id" = "Profile"."user_id" OR "User"."user_key" = "Profile"."profile_key"
+        `,
+      );
+    });
+
+    it('should group conditions of the callback for a CTE', async () => {
+      const q = db.profile
+        .with('w', db.user.select('Id', 'UserKey'))
+        .where({ Bio: 'actor' })
+        .join('w', (q) =>
+          q
+            .on('w.Id', 'Profile.UserId')
+            .orOn('w.UserKey', 'Profile.ProfileKey'),
+        )
+        .select('Bio')
+        .delete();
+
+      expectSql(
+        q.toSQL(),
+        `
+          WITH "w" AS (
+            SELECT "User"."id" "Id", "User"."user_key" "UserKey"
+            FROM "schema"."user" "User"
+          )
+          DELETE FROM "schema"."profile" "Profile"
+          USING "w"
+          WHERE "Profile"."bio" = $1
+            AND ("w"."Id" = "Profile"."user_id" OR "w"."UserKey" = "Profile"."profile_key")
+          RETURNING "Profile"."bio" "Bio"
+        `,
+        ['actor'],
+      );
+
+      expect(await q).toEqual([{ Bio: 'actor' }]);
+      expect(await db.profile.pluck('Bio')).toEqual(['writer']);
+    });
   });
 
   it('should be supported in `WITH` expressions', () => {

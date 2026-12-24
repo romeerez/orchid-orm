@@ -5,6 +5,7 @@ import {
   db,
   expectSql,
   MessageData,
+  ProfileData,
   sql,
   testDb,
   testJsonValue,
@@ -1118,6 +1119,120 @@ describe('update', () => {
       const res = await q;
 
       expect(res).toEqual([{ updatedAt: expect.any(Date) }]);
+    });
+
+    describe('`OR` conditions (#956)', () => {
+      // Ann has no profile
+      beforeEach(async () => {
+        await db.user.insert({ ...UserData, Name: 'Ann' });
+        const UserId = await db.user
+          .get('Id')
+          .insert({ ...UserData, Name: 'Bob' });
+        await db.profile.insert({ ...ProfileData, UserId, Bio: 'writer' });
+      });
+
+      it('should group conditions of the main query and of the source', async () => {
+        const q = db.user
+          .where({ Name: 'Ann' })
+          .orWhere({ Name: 'Bob' })
+          .updateFrom(
+            db.profile.where({ Bio: 'actor' }).orWhere({ Bio: 'writer' }),
+            'UserId',
+            'User.Id',
+          )
+          .select('Name')
+          .set({ Password: 'new' });
+
+        expectSql(
+          q.toSQL(),
+          `
+            UPDATE "schema"."user" "User"
+            SET "password" = $1, "updated_at" = now()
+            FROM "schema"."profile" "Profile"
+            WHERE ("User"."name" = $4 OR "User"."name" = $5)
+              AND "Profile"."user_id" = "User"."id"
+              AND ("Profile"."bio" = $2 OR "Profile"."bio" = $3)
+            RETURNING "User"."name" "Name"
+          `,
+          ['new', 'actor', 'writer', 'Ann', 'Bob'],
+        );
+
+        expect(await q).toEqual([{ Name: 'Bob' }]);
+        expect(await db.user.where({ Password: 'new' }).pluck('Name')).toEqual([
+          'Bob',
+        ]);
+      });
+
+      it('should group conditions of the callback', async () => {
+        const q = db.user
+          .where({ Name: 'Ann' })
+          .updateFrom(
+            () => db.profile,
+            (q) => q.on('UserId', 'User.Id').orOn('ProfileKey', 'User.UserKey'),
+          )
+          .select('Name')
+          .set({ Password: 'new' });
+
+        expect(await q).toEqual([{ Name: 'Ann' }]);
+        expect(await db.user.where({ Password: 'new' }).pluck('Name')).toEqual([
+          'Ann',
+        ]);
+      });
+
+      it('should not add parentheses to the only condition', () => {
+        expectSql(
+          db.user
+            .where({ Name: undefined })
+            .updateFrom(
+              () => db.profile,
+              (q) =>
+                q.on('UserId', 'User.Id').orOn('ProfileKey', 'User.UserKey'),
+            )
+            .set({ Password: 'new' })
+            .toSQL(),
+          `
+            UPDATE "schema"."user" "User"
+            SET "password" = $1, "updated_at" = now()
+            FROM "schema"."profile" "Profile"
+            WHERE "Profile"."user_id" = "User"."id" OR "Profile"."profile_key" = "User"."user_key"
+          `,
+          ['new'],
+        );
+      });
+
+      it('should group conditions of an additional join', async () => {
+        const q = db.user
+          .where({ Name: 'Ann' })
+          .updateFrom(
+            () => db.profile,
+            (q) => q.on('ProfileKey', 'User.UserKey'),
+          )
+          .join(db.user.as('other'), (q) =>
+            q.on('other.Id', 'Profile.UserId').orOn('other.Id', 'User.Id'),
+          )
+          .select('Name')
+          .set({ Password: 'new' });
+
+        expectSql(
+          q.toSQL(),
+          `
+            UPDATE "schema"."user" "User"
+            SET "password" = $1, "updated_at" = now()
+            FROM "schema"."profile" "Profile"
+            JOIN "schema"."user" "other" ON true
+            WHERE "User"."name" = $2
+              AND "Profile"."profile_key" = "User"."user_key"
+              AND ("other"."id" = "Profile"."user_id" OR "other"."id" = "User"."id")
+            RETURNING "User"."name" "Name"
+          `,
+          ['new', 'Ann'],
+        );
+
+        expect(await q).toEqual([{ Name: 'Ann' }]);
+        expect(await db.user.where({ Password: 'new' }).pluck('Name')).toEqual([
+          'Ann',
+        ]);
+      });
     });
 
     it('turns from into a subquery if it is complex, respects aliased columns', () => {
