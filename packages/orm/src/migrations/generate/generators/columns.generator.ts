@@ -382,7 +382,8 @@ const compareColumns = async (
           throw new AbortSignal();
         }
 
-        dbColumn.data.name = codeColumn.data.name;
+        // the column to drop must keep its database name, even if it is renamed in the code
+        maybeArrayDbColumn.data.name = dbName;
         return 'recreate';
       }
     }
