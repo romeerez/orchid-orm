@@ -1,7 +1,8 @@
 <!--
 Using AI is fine. However, getting a patch from AI and seeing tests pass does not make it ready for review.
 Even small tasks in this codebase often require several rounds of investigation and revision.
-Make sure you understand how the solution fits the surrounding code, challenge the AI's assumptions, and address what it missed before opening a PR.
+Challenge the AI's assumptions and address what it missed before opening a PR.
+If there are parts you don't understand or didn't check, say so below: that helps the reviewer more than a confident description.
 -->
 
 ## Summary
@@ -28,8 +29,15 @@ A feature needs tests of its behavior, not a restatement of its implementation.
 For significant type changes, report TypeScript instantiation counts before and after, using the same command and configuration (`tsc --extendedDiagnostics`).
 -->
 
+## How this was made
+
+<!--
+Who or what wrote the change, and who or what reviewed it? Name the AI models and their reasoning levels, if any.
+What did you check yourself, and what did you not?
+For example: "Written by <model, reasoning>, reviewed by <model, reasoning>. I checked the tests and the public behavior, but not the SQL generation in depth."
+-->
+
 ## Checklist
 
-- [ ] I have read the final diff and can explain every change.
 - [ ] I will address review feedback.
 - [ ] I added a changeset (`pnpm changeset`) if this PR includes a feature or bug fix in a published package.
