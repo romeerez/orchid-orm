@@ -1023,6 +1023,67 @@ describe('update', () => {
       expect(rows).toEqual([{ Name: 'name' }]);
       expect(afterSave).not.toHaveBeenCalled();
     });
+
+    it('should update when the same query has a value to set in the next run', async () => {
+      const sets = [{}, { Name: 'from hook' }];
+      const q = db.userNoTimestamps
+        .beforeUpdate(({ set }) => set(sets.shift()!))
+        .all()
+        .update({});
+
+      expect(await q).toBe(1);
+      expect(await q).toBe(1);
+      expect(await db.userNoTimestamps.pluck('Name')).toEqual(['from hook']);
+    });
+
+    it('should return 0 in the next run that has a value to set when no records match', async () => {
+      const sets = [{}, { Name: 'from hook' }];
+      const q = db.userNoTimestamps
+        .beforeUpdate(({ set }) => set(sets.shift()!))
+        // Force the second run through the row handler even when no rows match.
+        .afterUpdateCommit(['Name'], () => {})
+        .where({ Name: 'not found' })
+        .update({});
+
+      await q;
+
+      expect(await q).toBe(0);
+    });
+
+    it('should preserve the count of the first run when building SQL for the next run fails', async () => {
+      const parse = jest.fn(String);
+      let schema: string | undefined = 'schema';
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          v: t.name('name').text().parse(parse),
+        }),
+        undefined,
+        {
+          schema: () => {
+            if (!schema) throw new Error('No schema');
+            return schema;
+          },
+        },
+      );
+      const q = table
+        // a hook in a CTE makes the main query load rows
+        .with(
+          'profile',
+          db.profile.afterCreate(['Id'], () => {}).insert({ Bio: 'bio' }),
+        )
+        .find(await db.userNoTimestamps.get('Id'))
+        .update({})
+        .takeOptional();
+
+      const firstRun = q.then();
+      schema = undefined;
+      expect(() => q.toSQL()).toThrow('No schema');
+
+      expect(Number(await firstRun)).toBe(1);
+      expect(parse).not.toHaveBeenCalled();
+    });
   });
 
   describe('updateFrom', () => {

@@ -45,6 +45,9 @@ export const pushUpdateSql = (
   quotedAs: string,
   isSubSql?: boolean,
 ): Sql => {
+  // An earlier run with an empty set leaves `count(*)` in the query.
+  if (q.select === countSelect) q.select = undefined;
+
   const from = quoteTableWithSchema(query);
   const alias = getQueryRelationAliasForAs(query, q.as);
   quotedAs = alias || quotedAs;
