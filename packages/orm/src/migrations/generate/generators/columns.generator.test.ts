@@ -592,6 +592,34 @@ change(async (db) => {
   ${green('+ add column')} colUmn int4[]`);
     });
 
+    it('should drop a recreated array column by its name in the database', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.integer()),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.date()),
+          })),
+        ],
+        selects: [0],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    ...t.drop(t.name('col_umn').array(t.integer())),
+    ...t.add(t.name('col_umn').array(t.date())),
+  }));
+});
+`);
+    });
+
     it('change from array type: prompt if should recreate the column or abort, selecting abort', async () => {
       await arrange({
         async prepareDb(db) {
@@ -719,6 +747,30 @@ change(async (db) => {
 
       assert.report(`${yellow('~ change table')} table:
   ${yellow('~ rename column')} frOm ${yellow('=>')} t_o`);
+    });
+
+    it('should drop a column by its old name when it is renamed and recreated', async () => {
+      await arrange({
+        prepareDb,
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            tO: t.date(),
+          })),
+        ],
+        selects: [1, 0],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    ...t.drop(t.name('fr_om').integer()),
+    ...t.add(t.name('t_o').name('t_o').date()),
+  }));
+});
+`);
     });
   });
 
