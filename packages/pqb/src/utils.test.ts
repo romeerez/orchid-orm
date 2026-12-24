@@ -1,4 +1,5 @@
 import {
+  backtickQuote,
   MaybeArray,
   pathToLog,
   pushOrNewArray,
@@ -35,6 +36,16 @@ describe('utils', () => {
       expect(singleQuote(`ko`)).toBe(`'ko'`);
       expect(singleQuote(`k'o`)).toBe(`'k\\'o'`);
       expect(singleQuote(`k\\'o`)).toBe(`'k\\\\\\'o'`);
+    });
+  });
+
+  describe('backtickQuote', () => {
+    it('should wrap a string in backticks and escape backticks, backslashes, interpolation markers, and carriage returns', () => {
+      expect(backtickQuote('ko')).toBe('`ko`');
+      expect(backtickQuote('k`o')).toBe('`k\\`o`');
+      expect(backtickQuote('^\\d+$')).toBe('`^\\\\d+$`');
+      expect(backtickQuote('$1 ${ko}')).toBe('`$1 \\${ko}`');
+      expect(backtickQuote('k\r\no')).toBe('`k\\r\no`');
     });
   });
 

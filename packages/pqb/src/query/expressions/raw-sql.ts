@@ -18,7 +18,12 @@ import { Column } from '../../columns/column';
 import { ColumnSchemaConfig } from '../../columns/column-schema';
 import { DefaultColumnTypes } from '../../columns/column-types';
 import { ToSQLCtx, ToSqlValues } from '../sql/to-sql';
-import { emptyObject, RecordUnknown } from '../../utils';
+import {
+  backtickQuote,
+  emptyObject,
+  RecordUnknown,
+  singleQuote,
+} from '../../utils';
 import { PrepareSubQueryForSql } from '../internal-features/sub-query/sub-query-for-sql';
 import { SQLQueryArgs } from '../db-sql-query';
 
@@ -198,8 +203,8 @@ export const rawSqlToCode = (
   code +=
     typeof sql === 'string'
       ? values
-        ? `({ raw: '${sql.replace(/'/g, "\\'")}' })`
-        : `\`${sql.replace(/`/g, '\\`')}\``
+        ? `({ raw: ${singleQuote(sql)} })`
+        : backtickQuote(sql)
       : templateLiteralSQLToCode(sql);
 
   if (values) {
