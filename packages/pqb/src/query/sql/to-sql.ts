@@ -248,9 +248,9 @@ export const toSql: ToSql = (
         second.q.upsertSecond = true;
         // let's call before hooks only once for upsert
         second.q.before = undefined;
-        runAfterQuery = (queryResult) => {
+        runAfterQuery = (queryResult, hookSets) => {
           if (queryResult.rowCount) {
-            second.q.upsertSecond = undefined;
+            second.q.upsertSecond = second.q.hookUpdateSet = undefined;
             if (queryResult.rowCount > 1) {
               throw new MoreThanOneRowError(
                 second,
@@ -260,10 +260,14 @@ export const toSql: ToSql = (
             return;
           }
 
+          // `second` can be shared by runs of a prepared query,
+          // `then` reads the values synchronously
+          second.q.upsertSecondHookSets = hookSets;
           return second
             .then((result) => ({ result }))
             .finally(() => {
-              second.q.upsertSecond = undefined;
+              // `second` can be run again later
+              second.q.upsertSecond = second.q.hookUpdateSet = undefined;
             });
         };
 

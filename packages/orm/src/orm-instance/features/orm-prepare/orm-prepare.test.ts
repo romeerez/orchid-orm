@@ -31,4 +31,21 @@ describe('$prepare', () => {
       { Name: 'second user' },
     ]);
   });
+
+  it('sets values from hooks of a sub-query when `orCreate` creates a record', async () => {
+    const createProfile = db.$prepare(() =>
+      db.profile.find(0).orCreate({
+        Bio: 'bio',
+        UserId: () =>
+          db.user
+            .beforeCreate(({ set }) => set({ Name: 'from hook' }))
+            .get('Id')
+            .create(UserData),
+      }),
+    );
+
+    await createProfile();
+
+    expect(await db.user.pluck('Name')).toEqual(['from hook']);
+  });
 });
