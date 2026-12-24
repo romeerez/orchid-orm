@@ -9,6 +9,8 @@ on:
       - '**'
   pull_request:
     types: [opened, synchronize]
+  # run manually on `main` to release all pending changesets
+  workflow_dispatch:
 
 env:
   PG_URL: postgres://postgres:password@localhost:5432/orchid-orm
@@ -116,7 +118,7 @@ jobs:
 
   release:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     permissions:
@@ -179,9 +181,7 @@ jobs:
 
   badge:
     name: Generate badge image with test coverage value
-    needs:
-      - test
-      - release
+    needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

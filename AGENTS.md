@@ -141,6 +141,7 @@ For database-backed work, start PostgreSQL 15+ (for example `docker compose -f d
 - Turbo orchestrates package tasks. Rolldown emits CommonJS `.js`, ESM `.mjs`, declarations, and source maps. Do not edit build output or generated `.d.ts` files under source directories.
 - Author docs in `docs/src/guide/`, not `docs/src/.vitepress/dist/`. Preserve `llm-include`, `llm-exclude`, and `prettier-ignore` directives. A `has JSDoc` marker requires the corresponding source JSDoc update; update `docs/src/.vitepress/config.mts` when guide navigation changes.
 - Feature and bug-fix changes to published packages require `pnpm changeset` with a concise description and issue reference such as `(#123)`.
+- Merging to `main` does not publish packages. To release all pending changesets, run the `Test and Release` workflow on `main` manually: `gh workflow run test-and-release.yml --repo romeerez/orchid-orm --ref main`.
 
 ## Testing & QA
 
