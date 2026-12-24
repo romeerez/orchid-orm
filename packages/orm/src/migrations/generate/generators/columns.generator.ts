@@ -10,13 +10,18 @@ import {
   concatSchemaAndName,
   getSchemaAndTableFromName,
   RakeDbConfig,
+  columnTypeToSql,
 } from 'rake-db';
-import { Column } from 'pqb/internal';
+import { Column, RawSql } from 'pqb/internal';
 import {
   ArrayColumn,
+  assignDbDataToColumn,
+  BigSerialColumn,
   DbStructureDomainsMap,
+  DomainColumn,
   EnumColumn,
-  getColumnBaseType,
+  SerialColumn,
+  SmallSerialColumn,
   deepCompare,
   RecordUnknown,
   toSnakeCase,
@@ -27,7 +32,14 @@ import { AbortSignal } from '../generate';
 import { MigrationDecisionCtx, MigrationItemId } from '../migration-decider';
 
 export interface TypeCastsCache {
-  value?: Map<string, Set<string>>;
+  value?: TypeCasts;
+}
+
+interface TypeCasts {
+  // casts from `pg_cast` by source and target, `true` for explicit-only casts
+  casts: Map<string, Map<string, boolean>>;
+  // string types, such as `text`: PostgreSQL can assign any type to them
+  stringTypes: Set<string>;
 }
 
 type ColumnsToChange = Map<
@@ -282,6 +294,25 @@ const changeColumns = async (
       dbColumnStructure,
     );
 
+    // A column of a domain type is instantiated without its own default and nullability.
+    // The migration needs both when changing the column type.
+    const item =
+      dbColumn instanceof ArrayColumn ? dbColumn.data.item : dbColumn;
+    if (
+      item instanceof DomainColumn &&
+      getColumnDbType(dbColumn, currentSchema) !==
+        getColumnDbType(codeColumn, currentSchema)
+    ) {
+      assignDbDataToColumn(dbColumn, {
+        default: dbColumnStructure.default,
+        isNullable:
+          dbColumnStructure.isNullable ||
+          dbColumnStructure.isNotNullByDomain ||
+          undefined,
+        typmod: dbColumnStructure.typmod,
+      });
+    }
+
     const action = await compareColumns(
       adapter,
       domainsMap,
@@ -300,6 +331,8 @@ const changeColumns = async (
 
     if (action === 'change') {
       changeColumn(changeTableData, key, dbName, dbColumn, codeColumn);
+    } else if (typeof action === 'object') {
+      changeColumn(changeTableData, key, dbName, dbColumn, codeColumn, action);
     } else if (action === 'recreate') {
       changeTableData.changeTableAst.shape[key] = [
         {
@@ -347,7 +380,9 @@ const compareColumns = async (
   codeName: string,
   dbColumn: Column,
   codeColumn: Column,
-): Promise<'change' | 'recreate' | undefined> => {
+): Promise<
+  'change' | 'recreate' | RakeDbAst.ChangeTableItem.ChangeUsing | undefined
+> => {
   const maybeArrayDbColumn = dbColumn;
   const maybeArrayCodeColumn = codeColumn;
   if (dbColumn instanceof ArrayColumn && codeColumn instanceof ArrayColumn) {
@@ -361,31 +396,45 @@ const compareColumns = async (
   if (dbType !== codeType) {
     const typeCasts = await getTypeCasts(adapter, typeCastsCache);
 
-    const dbBaseType = getColumnBaseType(dbColumn, domainsMap, dbType);
-    const codeBaseType = getColumnBaseType(codeColumn, domainsMap, codeType);
+    const dbBaseType = getBaseType(dbColumn, domainsMap, currentSchema);
+    const codeBaseType = getBaseType(codeColumn, domainsMap, currentSchema);
+    const isArray = maybeArrayCodeColumn !== codeColumn;
 
-    if (!typeCasts.get(dbBaseType)?.has(codeBaseType)) {
-      if (
-        !(dbColumn instanceof EnumColumn) ||
-        !(codeColumn instanceof EnumColumn) ||
-        !deepCompare(dbColumn.options, codeColumn.options)
-      ) {
-        const recreate = await decisionCtx.decider.recreateColumn({
-          source: dbColumnSource(decisionCtx, changeTableData, dbName),
-          target: codeColumnTarget(changeTableData, codeName),
-          tableName: concatSchemaAndName(changeTableData.changeTableAst),
-          columnName: key,
-          fromType: dbType,
-          toType: codeType,
-        });
-        if (!recreate) {
-          throw new AbortSignal();
-        }
+    const canChange =
+      isArray || codeColumn instanceof EnumColumn
+        ? canCastThroughText(typeCasts, dbBaseType, codeBaseType)
+        : canCastAutomatically(typeCasts, dbColumn, dbBaseType, codeBaseType);
 
-        // the column to drop must keep its database name, even if it is renamed in the code
-        maybeArrayDbColumn.data.name = dbName;
-        return 'recreate';
+    if (!canChange) {
+      const recreate = await decisionCtx.decider.recreateColumn({
+        source: dbColumnSource(decisionCtx, changeTableData, dbName),
+        target: codeColumnTarget(changeTableData, codeName),
+        tableName: concatSchemaAndName(changeTableData.changeTableAst),
+        columnName: key,
+        fromType: dbType,
+        toType: codeType,
+      });
+      if (!recreate) {
+        throw new AbortSignal();
       }
+
+      // the column to drop must keep its database name, even if it is renamed in the code
+      maybeArrayDbColumn.data.name = dbName;
+      return 'recreate';
+    }
+
+    const { stringTypes } = typeCasts;
+    if (
+      stringTypes.has(codeBaseType) &&
+      !stringTypes.has(dbBaseType) &&
+      // `rake-db` adds `USING` when changing one array to another
+      !isArray
+    ) {
+      return {
+        usingDown: new RawSql(
+          `"${dbName}"::text::${columnTypeToSql(undefined, dbColumn)}`,
+        ),
+      };
     }
 
     return 'change';
@@ -513,46 +562,97 @@ const compareColumns = async (
   return;
 };
 
+/**
+ * Type whose casts apply to the column: the underlying type for a domain, `text` for an enum.
+ */
+const getBaseType = (
+  column: Column,
+  domainsMap: DbStructureDomainsMap,
+  currentSchema: string,
+): string => {
+  if (column instanceof EnumColumn) return 'text';
+
+  const domain = column instanceof DomainColumn && domainsMap[column.dataType];
+  return getColumnDbType(domain || column, currentSchema);
+};
+
+/**
+ * Checks if PostgreSQL can change the column type without `USING`:
+ * it needs an implicit or assignment cast and does not chain casts.
+ */
+const canCastAutomatically = (
+  { casts, stringTypes }: TypeCasts,
+  dbColumn: Column,
+  from: string,
+  to: string,
+): boolean => {
+  if (from === to) return true;
+
+  if (stringTypes.has(to)) {
+    // the migration does not detach the sequence of such columns before changing the type
+    return !(
+      dbColumn.data.identity ||
+      dbColumn instanceof SmallSerialColumn ||
+      dbColumn instanceof SerialColumn ||
+      dbColumn instanceof BigSerialColumn
+    );
+  }
+
+  return casts.get(from)?.get(to) === false;
+};
+
+/**
+ * Decides if a column can change its type with `USING` through `text`,
+ * which `rake-db` adds when changing to an enum or from one array to another.
+ *
+ * It's a guess that does not prove that the values fit: a cast or a chain of two casts means that
+ * the types are related. A chain through `bytea` doesn't, because `bytea` holds any binary data.
+ */
+const canCastThroughText = (
+  { casts }: TypeCasts,
+  from: string,
+  to: string,
+): boolean => {
+  const targets = casts.get(from);
+  if (!targets) return false;
+  if (targets.has(to)) return true;
+
+  for (const type of targets.keys()) {
+    if ((type !== 'bytea' || from === to) && casts.get(type)?.has(to)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const getTypeCasts = async (
   adapter: Adapter,
   typeCastsCache: TypeCastsCache,
-) => {
-  let typeCasts = typeCastsCache.value;
-  if (!typeCasts) {
-    const { rows } = await adapter.arrays(`SELECT s.typname s, t.typname t
+): Promise<TypeCasts> => {
+  if (typeCastsCache.value) return typeCastsCache.value;
+
+  // domains have the category of their underlying type, `typtype = 'b'` excludes them
+  const { rows } =
+    await adapter.arrays(`SELECT s.typname, t.typname, castcontext = 'e'
 FROM pg_cast
 JOIN pg_type AS s ON s.oid = castsource
-JOIN pg_type AS t ON t.oid = casttarget`);
+JOIN pg_type AS t ON t.oid = casttarget
+UNION ALL
+SELECT NULL, typname, false FROM pg_type WHERE typcategory = 'S' AND typtype = 'b'`);
 
-    const directTypeCasts = new Map<string, Set<string>>();
-    for (const [source, target] of rows) {
-      const set = directTypeCasts.get(source);
-      if (set) {
-        set.add(target);
-      } else {
-        directTypeCasts.set(source, new Set([target]));
-      }
+  const casts: TypeCasts['casts'] = new Map();
+  const stringTypes: TypeCasts['stringTypes'] = new Set();
+  for (const [source, target, isExplicit] of rows) {
+    if (source === null) {
+      stringTypes.add(target);
+    } else {
+      const targets = casts.get(source);
+      if (targets) targets.set(target, isExplicit);
+      else casts.set(source, new Map([[target, isExplicit]]));
     }
-
-    typeCasts = new Map<string, Set<string>>();
-    for (const [type, directSet] of directTypeCasts.entries()) {
-      const set = new Set<string>(directSet);
-      typeCasts.set(type, set);
-
-      for (const subtype of directSet) {
-        const subset = directTypeCasts.get(subtype);
-        if (subset) {
-          for (const type of subset) {
-            set.add(type);
-          }
-        }
-      }
-    }
-
-    typeCastsCache.value = typeCasts;
   }
 
-  return typeCasts;
+  return (typeCastsCache.value = { casts, stringTypes });
 };
 
 const changeColumn = (
@@ -561,6 +661,7 @@ const changeColumn = (
   dbName: string,
   dbColumn: Column,
   codeColumn: Column,
+  using?: RakeDbAst.ChangeTableItem.ChangeUsing,
 ) => {
   dbColumn.data.as = codeColumn.data.as = undefined;
 
@@ -583,6 +684,7 @@ const changeColumn = (
     type: 'change',
     from: { column: dbColumn },
     to: { column: simpleCodeColumn },
+    using,
   };
 };
 

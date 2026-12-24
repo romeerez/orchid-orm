@@ -23,6 +23,21 @@ Verification aborts on the first question instead of asking it, and must never
 reuse the answers given for the migration, as that would hide the
 incompleteness.
 
+Ask to recreate a column only when the migration cannot change its type,
+because recreating loses the data. `ALTER COLUMN ... TYPE` without `USING`
+needs a single implicit or assignment cast: PostgreSQL does not chain casts.
+`pg_cast` alone is not enough to decide: PostgreSQL also casts a domain as its
+underlying type and assigns any type to a string without an entry there.
+
+`rake-db` adds `USING` through `text` when changing to an enum or from one array
+to another. There, values that do not fit fail the migration, or are silently
+truncated by an explicit cast to a type with a length. Allow more of these
+changes only after checking them with data in both directions.
+
+There is usually no automatic cast from a string back to a non-string type, so
+changing such a type to a string needs `usingDown`, unless `rake-db` adds
+`USING` itself.
+
 ## Answers without a terminal
 
 Without a terminal or with `--non-interactive`, the generator does not ask.
@@ -51,6 +66,9 @@ answering without a terminal, pass `--non-interactive` to `act` or set
 `process.stdin.isTTY` to `false`. To test what a question contains, spy on the
 interactive decider and capture the question when it is asked, because
 generators change the candidate lists after the answer.
+
+The set of casts depends on the PostgreSQL version, such as `bytea` to `uuid`
+added in 19, so test type changes with casts that all supported versions have.
 
 Jest does not stop a timed-out test, so its code keeps running while the
 following tests run. The generator test utils keep each test's adapters,

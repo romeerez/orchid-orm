@@ -181,7 +181,9 @@ change(async (db) => {
 
 change(async (db) => {
   await db.changeTable('table', (t) => ({
-    naMe: t.change(t.integer(), t.text()),
+    naMe: t.change(t.integer(), t.text(), {
+      usingDown: t.sql\`"na_me"::text::int4\`,
+    }),
   }));
 });
 `);
@@ -219,7 +221,9 @@ change(async (db) => {
 
 change(async (db) => {
   await db.changeTable('table', (t) => ({
-    colUmn: t.change(t.domain('from.custom'), t.domain('to.custom')),
+    colUmn: t.change(t.domain('from.custom'), t.domain('to.custom'), {
+      usingDown: t.sql\`"col_umn"::text::"from"."custom"\`,
+    }),
   }));
 });
 `);
@@ -228,6 +232,318 @@ change(async (db) => {
   ${yellow('~ change column')} colUmn:
     ${yellow('from')}: t.domain('from.custom')
       ${yellow('to')}: t.domain('to.custom')`);
+  });
+
+  describe('casting to another type', () => {
+    it('should change a column type with an assignment cast', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.bigint(),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.integer(),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    colUmn: t.change(t.bigint(), t.integer()),
+  }));
+});
+`);
+
+      assert.report(`${yellow('~ change table')} table:
+  ${yellow('~ change column')} colUmn:
+    ${yellow('from')}: t.bigint()
+      ${yellow('to')}: t.integer()`);
+    });
+
+    it('should ask to recreate a column when PostgreSQL cannot cast it automatically', async () => {
+      await arrange({
+        async prepareDb(db) {
+          // must not be confused with the built-in `bool`
+          await db.createSchema('other');
+          await db.createDomain('other.bool', (t) => t.text());
+
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            explicitCast: t.integer(),
+            chainOfCasts: t.date(),
+            fromString: t.text(),
+          }));
+        },
+        dbOptions: { generatorIgnore: { schemas: ['other'] } },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            explicitCast: t.boolean(),
+            chainOfCasts: t.time(),
+            fromString: t.integer(),
+          })),
+        ],
+        selects: [0, 0, 0],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    ...t.drop(t.name('explicit_cast').integer()),
+    ...t.add(t.name('explicit_cast').boolean()),
+    ...t.drop(t.name('chain_of_casts').date()),
+    ...t.add(t.name('chain_of_casts').time()),
+    ...t.drop(t.name('from_string').text()),
+    ...t.add(t.name('from_string').integer()),
+  }));
+});
+`);
+
+      assert.report(`${yellow('~ change table')} table:
+  ${red('- drop column')} explicitCast integer
+  ${green('+ add column')} explicitCast boolean
+  ${red('- drop column')} chainOfCasts date
+  ${green('+ add column')} chainOfCasts time
+  ${red('- drop column')} fromString text
+  ${green('+ add column')} fromString integer`);
+    });
+
+    it('should change a column to a string and cast it back when rolling back', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.uuid(),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.text(),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    colUmn: t.change(t.uuid(), t.text(), {
+      usingDown: t.sql\`"col_umn"::text::uuid\`,
+    }),
+  }));
+});
+`);
+
+      assert.report(`${yellow('~ change table')} table:
+  ${yellow('~ change column')} colUmn:
+    ${yellow('from')}: t.uuid()
+      ${yellow('to')}: t.text()`);
+    });
+
+    // items of `box[]` are separated by semicolons, so casting back through `text[]` would break them
+    it('should cast a string back to the whole array when rolling back', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.box()),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.text(),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    colUmn: t.change(t.array(t.box()), t.text(), {
+      usingDown: t.sql\`"col_umn"::text::box[]\`,
+    }),
+  }));
+});
+`);
+    });
+
+    it('should ask to recreate a serial or identity column when changing it to a string', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            serial: t.bigSerial(),
+            identity: t.bigint().identity(),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            serial: t.text(),
+            identity: t.text(),
+          })),
+        ],
+        selects: [0, 0],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    ...t.drop(t.name('serial').bigSerial()),
+    ...t.add(t.name('serial').text()),
+    ...t.drop(t.name('identity').bigint().identity()),
+    ...t.add(t.name('identity').text()),
+  }));
+});
+`);
+    });
+
+    it('should change an integer to an enum, which can have numeric values', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createEnum('level', ['1', '2']);
+
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.integer(),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.enum('level', ['1', '2']),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    colUmn: t.change(t.integer(), t.enum('level'), {
+      usingDown: t.sql\`"col_umn"::text::int4\`,
+    }),
+  }));
+});
+`);
+    });
+
+    // `rake-db` changes arrays with `USING`, so an explicit cast works as well
+    it('should change array items with an explicit cast', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.json()),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.integer()),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    colUmn: t.change(t.array(t.json()), t.array(t.integer())),
+  }));
+});
+`);
+    });
+
+    it('should ask to recreate an array column when changing uuid items to varchar(10)', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.uuid()),
+          }));
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            colUmn: t.array(t.varchar(10)),
+          })),
+        ],
+        selects: [0],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    ...t.drop(t.name('col_umn').array(t.uuid())),
+    ...t.add(t.name('col_umn').array(t.varchar(10))),
+  }));
+});
+`);
+    });
+
+    it('should change the default and nullability of a domain column together with its type', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await db.createDomain('notNull', (t) => t.uuid());
+          await db.createDomain('num1', (t) => t.integer().nullable());
+          await db.createSchema('other');
+          await db.createDomain('other.num2', (t) => t.integer().nullable());
+
+          await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+            default1: t.domain('notNull').default(t.sql`gen_random_uuid()`),
+            nullable1: t.domain('notNull').nullable(),
+            default2: t.domain('num1').default(t.sql`1`),
+            nullable2: t.domain('num1').nullable(),
+          }));
+        },
+        dbOptions: {
+          domains: {
+            notNull: (t) => t.uuid(),
+            num1: (t) => t.integer().nullable(),
+            'other.num2': (t) => t.integer().nullable(),
+          },
+        },
+        tables: [
+          defineTable('table', { noPrimaryKey: true }, (t) => ({
+            default1: t.text(),
+            nullable1: t.text(),
+            default2: t.domain('other.num2').as(t.integer().nullable()),
+            nullable2: t.domain('other.num2').as(t.integer().nullable()),
+          })),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    default1: t.change(t.domain('public.notNull').default(t.sql\`gen_random_uuid()\`), t.text(), {
+      usingDown: t.sql\`"default1"::text::"public"."notNull"\`,
+    }),
+    nullable1: t.change(t.domain('public.notNull').nullable(), t.text(), {
+      usingDown: t.sql\`"nullable1"::text::"public"."notNull"\`,
+    }),
+    default2: t.change(t.domain('public.num1').default(t.sql\`1\`), t.domain('other.num2')),
+    nullable2: t.change(t.domain('public.num1').nullable(), t.domain('other.num2')),
+  }));
+});
+`);
+    });
   });
 
   it('should change column nullability', async () => {
