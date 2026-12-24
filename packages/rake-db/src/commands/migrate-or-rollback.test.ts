@@ -37,6 +37,7 @@ import {
   saveMigratedVersion,
 } from '../migration/manage-migrated-versions';
 import { RakeDbConfig } from 'rake-db';
+import { SilentQueries } from '../migration/migration';
 import { mockChangeLogger } from './mock-migrations/mock-change';
 import { queryLock } from '../common';
 import path from 'node:path';
@@ -1143,6 +1144,29 @@ describe('migrate-or-rollback', () => {
           { migrated: files[1] },
           { migrated: files[2] },
         ]);
+      });
+
+      it('should save and delete the version outside of the ended transaction and its search path', async () => {
+        const searchPaths: unknown[] = [];
+        const saveSearchPath = async (db: SilentQueries) => {
+          const { rows } = await db.silentArrays('SHOW search_path');
+          searchPaths.push(rows[0][0]);
+        };
+        asMock(saveMigratedVersion).mockImplementationOnce(saveSearchPath);
+        asMock(deleteMigratedVersion).mockImplementationOnce(saveSearchPath);
+        const config = {
+          ...testConfig,
+          transaction: 'per-migration' as const,
+          transactionSearchPath: 'schema',
+        };
+
+        arrange({ files: [files[0]], config });
+        await act(migrate);
+        arrange({ files: [files[0]], versions: ['0001'], config });
+        await act(rollback);
+
+        const { rows } = await adapter.arrays('SHOW search_path');
+        expect(searchPaths).toEqual([rows[0][0], rows[0][0]]);
       });
     });
 

@@ -608,15 +608,19 @@ export const getChanges = async (
   return changes;
 };
 
-export const runMigrationInOwnTransaction: typeof applyMigration = (
+export const runMigrationInOwnTransaction: typeof applyMigration = async (
   adapter,
   up,
   changes,
   config,
 ) => {
-  return transaction(adapter, config, (trx) =>
+  await transaction(adapter, config, (trx) =>
     applyMigration(trx, up, changes, config),
   );
+
+  // The adapter of the migration can't be used after its transaction has ended.
+  // The version is saved outside of the transaction, because `transactionSearchPath` must not apply to the table of versions.
+  return createMigrationInterface(adapter, up, config).adapter;
 };
 
 /**
