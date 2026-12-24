@@ -6,6 +6,21 @@ import { queryColumnNameToKey } from './query-columns/query-columns';
 export abstract class OrchidOrmError extends Error {}
 
 /**
+ * Thrown when a query starts after its transaction has ended.
+ * The connection of the transaction may already run queries of other code.
+ */
+export class TransactionEndedError extends OrchidOrmError {
+  /**
+   * @param sql - printed with an unhandled error, helps to find the query
+   */
+  constructor(public sql?: string) {
+    super(
+      'Cannot run a query after its transaction has ended. Check that the transaction callback awaits everything it starts.',
+    );
+  }
+}
+
+/**
  * When we search for a single record, and it is not found, it can either throw an error, or return `undefined`.
  *
  * Unlike other database libraries, `Orchid ORM` decided to throw errors by default when using methods `take`, `find`, `findBy`, `get` and the record is not found.

@@ -1,7 +1,9 @@
 import {
   assertType,
   db,
+  createTestDb,
   testDb,
+  testDbOptions,
   useTestDatabase,
   UserData,
   UserSelectAll,
@@ -10,6 +12,8 @@ import { AfterCommitError } from './transaction';
 import { noop } from '../../../utils';
 import {
   AdapterClass,
+  HackySavepointState,
+  TransactionAdapter,
   TransactionAdapterClass,
 } from '../../../adapters/adapter';
 
@@ -28,6 +32,10 @@ const afterCommitSampleError = {
       }),
     },
   ],
+};
+
+const endedError = {
+  message: expect.stringContaining('after its transaction has ended'),
 };
 
 describe('transaction', () => {
@@ -75,6 +83,127 @@ describe('transaction', () => {
 
     expect(transactionSpy).toHaveBeenCalledTimes(1);
     expect(querySpy.mock.calls).toEqual([]);
+  });
+
+  it('should reject queries that start after the transaction has ended', async () => {
+    let startLate!: () => void;
+    const start = new Promise<void>((resolve) => (startLate = resolve));
+    let lateQueries: Promise<unknown[]> | undefined;
+
+    await db.$transaction(async () => {
+      lateQueries = start.then(() =>
+        Promise.all([
+          db.$query`SELECT 1`.catch((err) => err),
+          db.$queryArrays`SELECT 2`.catch((err) => err),
+          db.user.select('Id').catch((err) => err),
+          db.post
+            .find(1)
+            .select({ user: (q) => q.user.select('Id') })
+            .update({ Title: 'title' })
+            .catch((err) => err),
+          db.$transaction(async () => {}).catch((err) => err),
+        ]),
+      );
+    });
+    startLate();
+
+    const errorWithSql = (sql: unknown) => ({ ...endedError, sql });
+    expect(await lateQueries).toMatchObject([
+      errorWithSql('SELECT 1'),
+      errorWithSql('SELECT 2'),
+      errorWithSql(expect.stringContaining('FROM "schema"."user"')),
+      errorWithSql(expect.stringContaining('UPDATE "schema"."post"')),
+      endedError,
+    ]);
+  });
+
+  describe('late queries on a single-connection pool', () => {
+    // a pool of one connection, so the next transaction takes the connection of the first one
+    const createLocalDb = () => createTestDb({ ...testDbOptions, max: 1 });
+    let localDb: ReturnType<typeof createLocalDb>;
+    let startLate!: () => void;
+    let start: Promise<void>;
+
+    beforeEach(() => {
+      localDb = createLocalDb();
+      start = new Promise<void>((resolve) => (startLate = resolve));
+    });
+    afterEach(() => localDb.close());
+
+    it.each([
+      ['the callback', undefined, 'callback'],
+      ['setting the role', { role: 'non-existing-role' }, 'non-existing-role'],
+    ])(
+      'should reject queries that start after %s has failed',
+      async (_, options, message) => {
+        let lateQuery: Promise<unknown> | undefined;
+
+        await expect(
+          localDb.transaction({ ...options }, async () => {
+            lateQuery = start
+              .then(() => localDb.query`SELECT 1`)
+              .catch((err) => err);
+            if (options) await lateQuery;
+            throw new Error('callback');
+          }),
+        ).rejects.toThrow(message);
+        startLate();
+
+        expect(await lateQuery).toMatchObject(endedError);
+      },
+    );
+
+    it('should not affect another transaction when rejecting late queries of nested transactions', async () => {
+      const wrapped = new Error('wrapped');
+      let nested: Promise<unknown[]> | undefined;
+
+      await localDb.transaction(async () => {
+        const runNested = (handle: (err: unknown) => never) =>
+          localDb
+            .transaction(async () => {
+              await start;
+              await localDb.query`SELECT 1`.catch(handle);
+            })
+            .catch((err) => err);
+
+        nested = Promise.all([
+          runNested((err) => {
+            throw err;
+          }),
+          runNested(() => {
+            throw wrapped;
+          }),
+        ]);
+        await localDb.query`SELECT 2`;
+      });
+
+      const { rows } = await localDb.transaction(async () => {
+        startLate();
+        expect(await nested).toMatchObject([
+          { ...endedError, sql: 'SELECT 1' },
+          wrapped,
+        ]);
+        return localDb.query`SELECT 3 AS a`;
+      });
+
+      expect(rows).toEqual([{ a: 3 }]);
+    });
+
+    it('should not affect the next transaction when a caught query requests a late rollback', async () => {
+      const state: HackySavepointState = { name: 'caught' };
+
+      await localDb.transaction(async () => {
+        const adapter = localDb.$getAdapter() as TransactionAdapter;
+        await adapter.hackySavepoint(state, 'SELECT 1');
+      });
+
+      const { rows } = await localDb.transaction(async () => {
+        await state.activeSavepoint?.rollback(new Error('late'));
+        return localDb.query`SELECT 2 AS a`;
+      });
+
+      expect(rows).toEqual([{ a: 2 }]);
+    });
   });
 
   it('should accept isolation level and options', async () => {

@@ -59,6 +59,10 @@ In such case, the transaction will be rolled back and no changes will be applied
 Internally, ORM relies on [AsyncLocalStorage](https://nodejs.org/api/async_context.html#class-asynclocalstorage) feature of node.js,
 it allows passing the transaction object implicitly. So that any query that is done inside of callback, will run inside a transaction.
 
+Await everything that the callback starts.
+A query that starts after the transaction has ended, for example in a function that was called without `await`, rejects with an error.
+If nothing handles the rejection, Node.js terminates the process by default.
+
 ## nested transactions
 
 [//]: # 'has JSDoc'

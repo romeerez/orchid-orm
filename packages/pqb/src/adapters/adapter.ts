@@ -2,12 +2,13 @@ import {
   commitSql,
   emptyArray,
   emptyObject,
+  noop,
   RecordString,
   RecordUnknown,
   rollbackSql,
 } from '../utils';
 import { setTimeout } from 'node:timers/promises';
-import { QueryError } from '../query/errors';
+import { QueryError, TransactionEndedError } from '../query/errors';
 import {
   AfterCommitErrorHandler,
   IsolationLevel,
@@ -506,6 +507,11 @@ export class TransactionAdapterClass implements TransactionAdapter {
 
   driverAdapter: DriverAdapter;
 
+  /**
+   * Whether the transaction has ended, so its connection may already run queries of other code.
+   */
+  ended?: boolean;
+
   constructor(
     private adapter: Adapter,
     private client: Client,
@@ -521,6 +527,8 @@ export class TransactionAdapterClass implements TransactionAdapter {
     sqlSessionState?: SqlSessionState,
     prepare?: true,
   ): Promise<QueryResult<T>> {
+    if (this.ended) return Promise.reject(new TransactionEndedError(text));
+
     const setup = sqlSessionContextComputeSetup(sqlSessionState);
 
     return runQueryHandleSetupAndCleanup<QueryResult<T>>(
@@ -545,6 +553,8 @@ export class TransactionAdapterClass implements TransactionAdapter {
     sqlSessionState?: SqlSessionState,
     prepare?: true,
   ): Promise<QueryResult<R>> {
+    if (this.ended) return Promise.reject(new TransactionEndedError(text));
+
     const setup = sqlSessionContextComputeSetup(sqlSessionState);
 
     return runQueryHandleSetupAndCleanup<QueryResult<R>>(
@@ -602,7 +612,29 @@ export class TransactionAdapterClass implements TransactionAdapter {
     );
   }
 
-  async savepoint<T>(
+  savepoint<T>(
+    name: string,
+    log: QueryLogObject | undefined,
+    cb: () => Promise<T>,
+  ): Promise<T> {
+    if (this.ended) return Promise.reject(new TransactionEndedError());
+
+    return new Promise((resolve, reject) => {
+      this.runSavepoint(name, log, () =>
+        cb().catch((err) => {
+          // `testTransaction` relies on the error of a late `ROLLBACK TO`
+          if (!this.ended || err instanceof Rollback) throw err;
+
+          // Don't let the driver send `ROLLBACK TO`:
+          // it would abort a transaction of other code that has taken the connection.
+          reject(err);
+          return new Promise<never>(noop);
+        }),
+      ).then(resolve, reject);
+    });
+  }
+
+  private async runSavepoint<T>(
     name: string,
     log: QueryLogObject | undefined,
     cb: () => Promise<T>,
@@ -657,6 +689,37 @@ export class TransactionAdapterClass implements TransactionAdapter {
   }
 
   hackySavepoint<T extends QueryResultRow = QueryResultRow>(
+    state: HackySavepointState,
+    text: string,
+    values?: unknown[],
+    arraysMode?: boolean,
+    prepare?: true,
+    log?: QueryLogObject,
+  ): Promise<QueryResult<T>> {
+    if (this.ended) return Promise.reject(new TransactionEndedError(text));
+
+    const result = this.runHackySavepoint<T>(
+      state,
+      text,
+      values,
+      arraysMode,
+      prepare,
+      log,
+    );
+
+    const { activeSavepoint } = state;
+    if (activeSavepoint) {
+      const { rollback } = activeSavepoint;
+      // for the same reason as in `savepoint`
+      activeSavepoint.rollback = async (err) => {
+        if (!this.ended) await rollback.call(activeSavepoint, err);
+      };
+    }
+
+    return result;
+  }
+
+  private runHackySavepoint<T extends QueryResultRow = QueryResultRow>(
     state: HackySavepointState,
     text: string,
     values?: unknown[],
@@ -882,12 +945,22 @@ const realTransaction = async <T>(
           );
         }
 
-        const transaction = cb(new TransactionAdapterClass(adapter, client));
+        const transactionAdapter = new TransactionAdapterClass(adapter, client);
+        // must be called before the driver sends `COMMIT` or `ROLLBACK`
+        const end = () => {
+          transactionAdapter.ended = true;
+        };
+        const transaction = cb(transactionAdapter).finally(end);
         if (!promises) return transaction;
 
         // handles a rejection of `transaction` that comes before `promises` finish
         promises.push(transaction);
-        return Promise.all(promises).then(() => transaction);
+        return (
+          Promise.all(promises)
+            // setting the role or config can fail before the callback settles
+            .finally(end)
+            .then(() => transaction)
+        );
       },
       trxOpts,
     )
