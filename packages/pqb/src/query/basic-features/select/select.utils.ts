@@ -51,6 +51,7 @@ import { pushQueryValueImmutable, QueryData } from '../../query-data';
 import { ToSQLQuery } from '../../sql/to-sql';
 import { setSelectRelation } from '../../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.qb';
 import { _getSelectableColumn } from '../get/get.utils';
+import { parseValueArrayText } from '../get/value-array';
 
 // Add parsers when selecting a full joined table by name or alias.
 // It always selects a single record, not array, it's documented.
@@ -232,6 +233,7 @@ export const addParserForSelectItem = <T extends PickQuerySelectable>(
               const data = (q.getColumn as Column.Pick.Data | undefined)?.data;
               const notNullable = !data?.isNullable;
               const valueToArray = data?.valueToArray;
+              if (valueToArray) parseValueArrayBatches(batches);
 
               const parse = getValueParser(parsers);
               if (parse) {
@@ -387,6 +389,15 @@ export const addParserForSelectItem = <T extends PickQuerySelectable>(
   );
 };
 
+// All batches have the same column type: stop at the first array already parsed by the driver.
+const parseValueArrayBatches = (batches: QueryBatchResult[]) => {
+  for (const batch of batches) {
+    if (!batch.data) continue;
+    if (typeof batch.data !== 'string') return;
+    batch.data = parseValueArrayText(batch.data);
+  }
+};
+
 const collectNestedSelectBatches = (
   batches: QueryBatchResult[],
   rows: unknown[],
@@ -409,7 +420,7 @@ const processNestedSelectPathEntry = (
   last: number,
   parent: unknown,
 ) => {
-  const data = (parent as RecordUnknown)[thisKey];
+  let data = (parent as RecordUnknown)[thisKey];
   if (i === last) {
     batches.push({
       data,
@@ -434,6 +445,11 @@ const processNestedSelectPathEntry = (
         );
       }
     } else {
+      // replace the text in the parent so that subsequent parsers can read the array
+      if (typeof data === 'string') {
+        data = (parent as RecordUnknown)[thisKey] = parseValueArrayText(data);
+      }
+
       processNestedSelectPathEntry(
         batches,
         path,
