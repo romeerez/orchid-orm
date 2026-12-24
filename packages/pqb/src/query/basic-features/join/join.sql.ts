@@ -473,7 +473,17 @@ const getConditionsFor3Or4LengthItem = (
     joinShape,
     leftColumn,
     target,
-  )} ${op} ${rawOrColumnToSql(ctx, query, query.selectShape, rightColumn, quotedAs)}`;
+    undefined,
+    true,
+  )} ${op} ${rawOrColumnToSql(
+    ctx,
+    query,
+    query.selectShape,
+    rightColumn,
+    quotedAs,
+    undefined,
+    true,
+  )}`;
 };
 
 const getObjectOrRawConditions = (
@@ -506,7 +516,15 @@ const getObjectOrRawConditions = (
           joinShape,
           key,
           joinAs,
-        )} = ${rawOrColumnToSql(ctx, query, shape, value, quotedAs)}`,
+        )} = ${rawOrColumnToSql(
+          ctx,
+          query,
+          shape,
+          value,
+          quotedAs,
+          undefined,
+          true,
+        )}`,
       );
     }
 

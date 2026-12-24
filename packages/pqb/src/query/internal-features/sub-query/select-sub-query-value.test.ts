@@ -173,6 +173,98 @@ describe('select-sub-query value', () => {
     expect(res).toEqual([{ profile: { user: true } }]);
   });
 
+  describe('column references in join conditions', () => {
+    // a cast, because the type requires all columns of the joined table (#1021)
+    const byKey = { 'Task.TaskKey': 'Profile.Bio' } as unknown as true;
+
+    // the profile without a bio must not match the task without a key
+    beforeEach(async () => {
+      await db.user.insertMany([
+        { ...UserData, profile: { create: { Bio: 'key' } } },
+        { ...UserData, profile: { create: { Bio: null } } },
+      ]);
+      await db.task.insertMany([
+        { TaskKey: 'key', Title: 'with key' },
+        { TaskKey: null, Title: 'without key' },
+      ]);
+    });
+
+    it('should not wrap columns of `join`', async () => {
+      const q = db.user.order('Id').select({
+        columns: (q) =>
+          db.profile
+            .join(db.task, 'Task.TaskKey', 'Profile.Bio')
+            .where({ UserId: q.ref('Id') })
+            .getOptional('Task.Title'),
+        object: (q) =>
+          db.profile
+            .join(db.task, byKey)
+            .where({ UserId: q.ref('Id') })
+            .getOptional('Task.Title'),
+      });
+
+      const valueSql = `(
+        SELECT array["Task"."title"]
+        FROM "schema"."profile" "Profile"
+        JOIN "schema"."task" "Task" ON "Task"."task_key" = "Profile"."bio"
+        WHERE "Profile"."user_id" = "User"."id"
+        LIMIT 1
+      )`;
+      expectSql(
+        q.toSQL(),
+        `
+          SELECT ${valueSql} "columns", ${valueSql} "object"
+          FROM "schema"."user" "User"
+          ORDER BY "User"."id" ASC
+        `,
+      );
+
+      expect(await q).toEqual([
+        { columns: 'with key', object: 'with key' },
+        { columns: undefined, object: undefined },
+      ]);
+    });
+
+    it('should not wrap columns of `whereExists`', async () => {
+      const q = db.user.order('Id').select({
+        columns: (q) =>
+          db.profile
+            .whereExists(db.task, 'Task.TaskKey', 'Profile.Bio')
+            .where({ UserId: q.ref('Id') })
+            .getOptional('Bio'),
+        object: (q) =>
+          db.profile
+            .whereExists(db.task, byKey)
+            .where({ UserId: q.ref('Id') })
+            .getOptional('Bio'),
+      });
+
+      const valueSql = `(
+        SELECT array["Profile"."bio"]
+        FROM "schema"."profile" "Profile"
+        WHERE EXISTS (
+          SELECT 1
+          FROM "schema"."task" "Task"
+          WHERE "Task"."task_key" = "Profile"."bio"
+        ) AND "Profile"."user_id" = "User"."id"
+        LIMIT 1
+      )`;
+      expectSql(
+        q.toSQL(),
+        `
+          SELECT ${valueSql} "columns", ${valueSql} "object"
+          FROM "schema"."user" "User"
+          ORDER BY "User"."id" ASC
+        `,
+      );
+
+      expect(await q).toEqual([
+        { columns: 'key', object: 'key' },
+        { columns: undefined, object: undefined },
+      ]);
+    });
+  });
+
   describe('get of a sub-query', () => {
     it('should return the value of a sub-query', async () => {
       await db.user.insert(UserData);
