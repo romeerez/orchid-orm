@@ -1,5 +1,11 @@
 # orchid-orm
 
+## 1.78.67
+
+### Patch Changes
+
+- 0c95b4af: Fix migration generation for tables with schema-qualified enum or domain columns (#951)
+
 ## 1.78.66
 
 ### Patch Changes
