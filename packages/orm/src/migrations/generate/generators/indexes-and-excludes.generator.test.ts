@@ -1185,7 +1185,9 @@ change(async (db) => {
 
 change(async (db) => {
   await db.changeTable('table', (t) => ({
-    naMe: t.change(t.integer(), t.text().index().exclude('=')),
+    naMe: t.change(t.integer(), t.text().index().exclude('='), {
+      usingDown: t.sql\`"na_me"::text::int4\`,
+    }),
   }));
 });
 `);

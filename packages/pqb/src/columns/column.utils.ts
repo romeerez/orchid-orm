@@ -1,6 +1,4 @@
 import { Column } from './column';
-import { DomainColumn } from './column-types/custom-type';
-import { EnumColumn } from './column-types/enum';
 
 export interface DbStructureDomainsMap {
   [K: string]: Column;
@@ -68,16 +66,4 @@ export const setColumnEncode = (
   c.inputSchema = inputSchema;
   c.data = { ...column.data, encode: fn };
   return c;
-};
-
-export const getColumnBaseType = (
-  column: Column.Pick.Data,
-  domainsMap: DbStructureDomainsMap,
-  type: string,
-) => {
-  return column instanceof EnumColumn
-    ? 'text'
-    : column instanceof DomainColumn
-      ? domainsMap[column.dataType]?.dataType
-      : type;
 };

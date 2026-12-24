@@ -6,6 +6,7 @@ export {
   getIndexName,
   encodeColumnDefault,
   getConstraintName,
+  columnTypeToSql,
 } from './migration/migration.utils';
 export { promptSelect } from './prompt';
 export {

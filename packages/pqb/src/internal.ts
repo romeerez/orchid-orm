@@ -393,7 +393,7 @@ export {
 } from './index';
 
 // Column utilities
-export { type DbStructureDomainsMap, getColumnBaseType } from './index';
+export { type DbStructureDomainsMap } from './index';
 
 // Column from db utilities
 export { assignDbDataToColumn, type ColumnFromDbParams } from './index';

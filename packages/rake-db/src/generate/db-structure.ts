@@ -86,6 +86,8 @@ export namespace DbStructure {
     dateTimePrecision?: number;
     default?: string;
     isNullable: boolean;
+    // the column itself is nullable, but its domain is `NOT NULL`
+    isNotNullByDomain?: boolean;
     collate?: string;
     compression?: 'pglz' | 'lz4';
     comment?: string;
@@ -316,6 +318,7 @@ const columnsSql = ({
     END AS information_schema.character_data
   ) AS "default",
   NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS "isNullable",
+  NULLIF(NOT a.attnotnull AND t.typtype = 'd' AND t.typnotnull, false) AS "isNotNullByDomain",
   co.collname AS "collate",
   NULLIF(a.attcompression, '') AS compression,
   pgd.description AS "comment",

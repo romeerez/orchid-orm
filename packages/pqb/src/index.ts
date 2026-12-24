@@ -433,10 +433,7 @@ export {
 } from './query/basic-features/storage/storage';
 
 // Column utilities
-export {
-  type DbStructureDomainsMap,
-  getColumnBaseType,
-} from './columns/column.utils';
+export { type DbStructureDomainsMap } from './columns/column.utils';
 
 // Column from db utilities
 export {

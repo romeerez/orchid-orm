@@ -36,13 +36,13 @@ export const versionToString = (
 
 export const columnTypeToSql = (
   schema: QuerySchema | undefined,
-  item: Column.Pick.Data,
+  item: Column,
 ) => {
   return item.data.isOfCustomType
     ? item instanceof DomainColumn
       ? quoteNameFromString(schema, item.dataType)
-      : quoteCustomType(schema, (item as Column).toSQL())
-    : (item as Column).toSQL();
+      : quoteCustomType(schema, item.toSQL())
+    : item.toSQL();
 };
 
 export const getColumnName = (
