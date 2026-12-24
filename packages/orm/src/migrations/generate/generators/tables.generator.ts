@@ -382,7 +382,7 @@ const getColumnDbTypeForComparison = (
     }
     return result;
   } else {
-    return `"${type.slice(j)}"."${type.slice(0, j)}"${append}`;
+    return `"${type.slice(0, j)}"."${type.slice(j + 1)}"${append}`;
   }
 };
 

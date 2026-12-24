@@ -1,4 +1,8 @@
-import { defineTable, useGeneratorsTestUtils } from './generators.test-utils';
+import {
+  defineTable,
+  sql,
+  useGeneratorsTestUtils,
+} from './generators.test-utils';
 import { DbMigration } from 'rake-db';
 import { DefaultColumnTypes, DefaultSchemaConfig, colors } from 'pqb/internal';
 
@@ -175,6 +179,33 @@ change(async (db) => {
     assert.report(`${green('+ create enum')} enum_name: (a, b)
 ${yellow('~ change table')} table:
   ${green('+ add column')} enum public.enum_name`);
+  });
+
+  it('should not recreate a check that is unrelated to the schema-qualified enum', async () => {
+    await arrange({
+      async prepareDb(db) {
+        await db.createSchema('schema');
+
+        await db.createEnum('schema.numbers', ['one', 'two']);
+
+        await db.createTable('table', { noPrimaryKey: true }, (t) => ({
+          numBers: t.enum('schema.numbers'),
+          colUmn: t.integer().check(sql`"col_umn" = 42`),
+        }));
+      },
+      tables: [
+        defineTable('table', { noPrimaryKey: true }, (t) => ({
+          numBers: t.enum('schema.numbers', ['one', 'two']),
+          colUmn: t.integer().check(sql`"col_umn" = 42`),
+        })),
+      ],
+    });
+
+    await act();
+
+    assert.migration();
+
+    assert.report('No changes were detected');
   });
 
   it('should create a table with enum and a default value', async () => {
