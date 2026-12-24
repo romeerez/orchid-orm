@@ -17,6 +17,11 @@ Use transaction-local settings only: `SET ROLE` and `set_config(..., false)`
 outlive `COMMIT` on the pooled connection, giving the role and tenant to whoever
 takes it next.
 
+The same applies to `role` and `setConfig` of a nested transaction: apply them
+around each of its queries, because the parent can run queries in parallel with
+it. Test transactions set them for the savepoint, so a test using `useTestDatabase`
+doesn't cover this path.
+
 A failed query aborts the transaction, so restoring fails as well: reject with
 the error of the query.
 

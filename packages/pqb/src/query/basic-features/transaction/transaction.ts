@@ -325,7 +325,9 @@ export class QueryTransaction {
    *
    * This is different from `$withOptions({ role, setConfig }, cb)`.
    * `$withOptions` is query-scoped and reconciles SQL session state around each query.
-   * Transaction options are applied once for the transaction and are useful for request-scoped RLS work that is already transaction-bound.
+   *
+   * Options of a top-level transaction are applied once and are useful for request-scoped RLS work that is already transaction-bound.
+   * Outside of test transactions, options of a nested transaction are applied around each of its queries, so they don't affect queries of the parent transaction running in parallel.
    *
    * Nested transactions can temporarily override the parent transaction role and config.
    * When the nested transaction finishes, Orchid restores the parent transaction context before the outer callback continues.

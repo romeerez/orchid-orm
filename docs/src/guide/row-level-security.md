@@ -272,7 +272,7 @@ Keep the transaction around the database work only; avoid holding it open while 
 
 Transaction-scoped `role` and `setConfig` are an alternative to query-scoped `$withOptions`.
 `$withOptions` applies and restores SQL session context around each query, and a transaction opened inside that callback inherits the same query-scoped context.
-`$transaction({ role, setConfig }, cb)` applies the context once for the transaction, which is lower overhead when the request is intentionally transaction-bound.
+A top-level `$transaction({ role, setConfig }, cb)` applies the context once for the transaction, which is lower overhead when the request is intentionally transaction-bound.
 
 Nested transactions may temporarily override the parent transaction role and config:
 

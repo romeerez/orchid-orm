@@ -629,6 +629,115 @@ describe('storage', () => {
           ),
         ).rejects.toThrow('division by zero');
       });
+
+      describe('nested transaction', () => {
+        it('should apply role and setConfig only to queries of the nested transaction', async () => {
+          const initial = await getContext();
+
+          const contexts = await db.$transaction(
+            { setConfig: { 'app.scope': 'outer' } },
+            async () => [
+              ...(await db.$transaction({ role: 'app-user' }, async () => [
+                await getContext(),
+                await db.$transaction(
+                  { setConfig: { 'app.scope': 'deeper' } },
+                  getContext,
+                ),
+                await getContext(),
+              ])),
+              await getContext(),
+            ],
+          );
+
+          expect(contexts).toEqual([
+            { role: 'app-user', scope: 'outer' },
+            { role: 'app-user', scope: 'deeper' },
+            { role: 'app-user', scope: 'outer' },
+            { role: initial.role, scope: 'outer' },
+          ]);
+          expect(await getContext()).toEqual(initial);
+        });
+
+        it('should not apply role and setConfig to parallel queries of the parent', async () => {
+          const initial = await getContext();
+
+          const contexts = await db.$transaction(async () => {
+            let queryParent!: () => void;
+            const parentContext = new Promise<void>((resolve) => {
+              queryParent = resolve;
+            }).then(getContext);
+
+            const nestedContext = await db.$transaction(
+              { role: 'app-user', setConfig: { 'app.scope': 'nested' } },
+              async () => {
+                queryParent();
+                await parentContext;
+                return getContext();
+              },
+            );
+            return [await parentContext, nestedContext];
+          });
+
+          expect(contexts).toEqual([
+            initial,
+            { role: 'app-user', scope: 'nested' },
+          ]);
+        });
+
+        it.each(['role', 'ROLE'])(
+          'should prefer withOptions over nested setConfig for %s and differently cased setting names',
+          async (roleKey) => {
+            const initial = await getContext();
+            const setNested = (key: string, cb: () => Promise<unknown>) =>
+              db.$transaction(
+                {
+                  setConfig: {
+                    [roleKey]: initial.role as string,
+                    [key]: 'nested',
+                  },
+                },
+                cb,
+              );
+
+            const context = await db.$transaction(() =>
+              setNested('app.scope', () =>
+                setNested('app.Scope', () =>
+                  db.$withOptions(
+                    {
+                      role: 'app-user',
+                      setConfig: { 'app.scope': 'withOptions' },
+                    },
+                    getContext,
+                  ),
+                ),
+              ),
+            );
+
+            expect(context).toEqual({ role: 'app-user', scope: 'withOptions' });
+          },
+        );
+
+        it('should reject queries when withOptions has an empty role together with setConfig', async () => {
+          await expect(
+            db.$transaction(() =>
+              db.$transaction({ setConfig: { 'app.scope': 'nested' } }, () =>
+                db.$withOptions(
+                  { role: '', setConfig: { 'app.scope': 'withOptions' } },
+                  getContext,
+                ),
+              ),
+            ),
+          ).rejects.toThrow('role "" does not exist');
+        });
+
+        it('should reject queries when the role does not exist', async () => {
+          await expect(
+            db.$transaction(() =>
+              db.$transaction({ role: 'missing-role' }, getContext),
+            ),
+          ).rejects.toThrow('role "missing-role" does not exist');
+        });
+      });
     });
   });
 });

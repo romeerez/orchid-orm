@@ -538,6 +538,37 @@ describe('batch queries', () => {
     expect(result).toEqual(Array(3).fill({ scope: 'batch' }));
   });
 
+  it('should apply setConfig of a nested transaction to all queries of a caught batch, also inside withOptions with empty setConfig', async () => {
+    const Table = testDb(
+      'tmp.then',
+      (t) => ({
+        num: t.integer().primaryKey(),
+      }),
+      undefined,
+      {
+        schema: undefined,
+      },
+    );
+
+    const insert = () =>
+      Table.select({
+        scope: testDb.sql`current_setting('app.scope', true)`.type((t) =>
+          t.text(),
+        ),
+      })
+        .insertMany([{ num: 0 }, { num: 1 }, { num: 2 }])
+        .recoverable();
+
+    const result = await Table.transaction(() =>
+      Table.transaction({ setConfig: { 'app.scope': 'nested' } }, async () => [
+        ...(await insert()),
+        ...(await Table.withOptions({ setConfig: {} }, async () => insert())),
+      ]),
+    );
+
+    expect(result).toEqual(Array(6).fill({ scope: 'nested' }));
+  });
+
   // out of the integer range
   const invalid = 2 ** 31;
 
