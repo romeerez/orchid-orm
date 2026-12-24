@@ -345,6 +345,20 @@ describe('create functions', () => {
       );
     });
 
+    it('should call a runtime default in each run of the same query', async () => {
+      let run = 0;
+      const table = testDb('User', (t) => ({
+        id: t.serial().primaryKey(),
+        name: t.text().default(() => `run ${++run}`),
+        password: t.text(),
+      }));
+
+      const q = table.get('name').create({ password: 'password' });
+
+      expect(await q).toBe('run 1');
+      expect(await q).toBe('run 2');
+    });
+
     it('should a create record with a sub query result for the column value', () => {
       const q = db.user.create({
         Name: () => db.user.get('Name'),

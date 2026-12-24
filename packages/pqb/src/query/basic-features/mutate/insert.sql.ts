@@ -118,11 +118,14 @@ export const makeInsertSql = (
     for (const key of q.internal.runtimeDefaultColumns) {
       if (!columns.includes(key)) {
         const column = shape[key];
-        columns.push(key);
         quotedColumns.push(`"${column.data.name || key}"`);
         runtimeDefaults.push(column.data.runtimeDefault as () => unknown);
         runtimeDefaultColumns.push(key);
       }
+    }
+    // Don't change `columns` of the query, because it can run again.
+    if (runtimeDefaultColumns.length) {
+      columns = columns.concat(runtimeDefaultColumns);
     }
   }
 
