@@ -3,6 +3,7 @@ import {
   db,
   expectSql,
   ProfileData,
+  testDb,
   UserData,
   useTestDatabase,
 } from 'test-utils';
@@ -334,6 +335,16 @@ describe('select-sub-query value', () => {
 
       expect(result).toEqual([{ profiles: 1, count: 1, name: UserData.Name }]);
     });
+
+    it('should return a single-character value of the same query', async () => {
+      await db.user.insert({ ...UserData, profile: { create: { Bio: 'Y' } } });
+
+      const result = await db.user.select({
+        value: (q) => q.profile.get((q) => q.get('Bio')),
+      });
+
+      expect(result).toEqual([{ value: 'Y' }]);
+    });
   });
 
   describe('pluck', () => {
@@ -413,6 +424,127 @@ describe('select-sub-query value', () => {
       assertType<typeof result, (string | null)[]>();
 
       expect(result).toEqual([null, null]);
+    });
+  });
+
+  describe('values wrapped in arrays returned as text', () => {
+    beforeAll(async () => {
+      await testDb.query`
+        CREATE TYPE level AS ENUM (
+          'low', 'high', 'a,b', 'a"b', 'a\\b', '{a}', 'a b', '', 'NULL'
+        )
+      `;
+    });
+
+    const level = testDb.sql`bio::level`.type((t) =>
+      t.enum('level', ['low', 'high']).nullable(),
+    );
+
+    const insertUsers = () =>
+      db.user.insertMany([
+        { ...UserData, profile: { create: { Bio: 'high' } } },
+        { ...UserData, profile: { create: { Bio: 'low' } } },
+        { ...UserData, profile: { create: {} } },
+        UserData,
+      ]);
+
+    it('should distinguish a value, a null, and a missing record', async () => {
+      await insertUsers();
+
+      const res = await db.user.order('Id').select({
+        relation: (q) => q.profile.getOptional(level),
+        subQuery: (q) =>
+          db.profile.where({ UserId: q.ref('Id') }).getOptional(level),
+      });
+
+      assertType<
+        typeof res,
+        {
+          relation: 'low' | 'high' | null | undefined;
+          subQuery: 'low' | 'high' | null | undefined;
+        }[]
+      >();
+      expect(res).toEqual([
+        { relation: 'high', subQuery: 'high' },
+        { relation: 'low', subQuery: 'low' },
+        { relation: null, subQuery: null },
+        { relation: undefined, subQuery: undefined },
+      ]);
+
+      await expect(
+        db.user.select({ level: (q) => q.profile.get(level) }),
+      ).rejects.toThrow(NotFoundError);
+    });
+
+    it('should return a value that is quoted or escaped in the text of an array', async () => {
+      const values = ['a,b', 'a"b', 'a\\b', '{a}', 'a b', '', 'NULL'];
+      await db.user.insertMany(
+        values.map((Bio) => ({ ...UserData, profile: { create: { Bio } } })),
+      );
+
+      const res = await db.user
+        .order('Id')
+        .select({ level: (q) => q.profile.get(level) });
+
+      expect(res).toEqual(values.map((level) => ({ level })));
+    });
+
+    it('should sort values in enum declaration order', async () => {
+      await db.user.insertMany([
+        { ...UserData, profile: { create: { Bio: 'high' } } },
+        { ...UserData, profile: { create: { Bio: 'low' } } },
+      ]);
+
+      const res = await db.user
+        .select({ level: (q) => q.profile.get(level) })
+        .order('level');
+
+      expect(res).toEqual([{ level: 'low' }, { level: 'high' }]);
+    });
+
+    it('should return the value of a sub-query', async () => {
+      await db.user.insert({
+        ...UserData,
+        profile: { create: { Bio: 'high' } },
+      });
+
+      const res = await db.user.select({
+        level: () => db.user.get(() => db.profile.get(level)),
+      });
+
+      expect(res).toEqual([{ level: 'high' }]);
+    });
+
+    it('should pluck and parse the value', async () => {
+      await insertUsers();
+
+      const res = await db.user.order('Id').pluck((q) =>
+        q.profile.getOptional(
+          testDb.sql`bio::level`.type((t) =>
+            t
+              .enum('level', ['low', 'high'])
+              .parse((value) => value.toUpperCase())
+              .nullable(),
+          ),
+        ),
+      );
+
+      expect(res).toEqual(['HIGH', 'LOW', null, undefined]);
+    });
+
+    it('should return a decimal inside JSON, where its array is cast to text', async () => {
+      await db.user.insert({
+        ...UserData,
+        Balance: '12.5',
+        profile: { create: ProfileData },
+      });
+
+      const res = await db.profile.select({
+        user: (q) =>
+          q.user.select({ balance: () => db.user.getOptional('Balance') }),
+      });
+
+      expect(res).toEqual([{ user: { balance: '12.5' } }]);
     });
   });
 });
