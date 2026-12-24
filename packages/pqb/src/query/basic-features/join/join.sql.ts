@@ -510,7 +510,7 @@ const getObjectOrRawConditions = (
       );
     }
 
-    return pairs.join(', ');
+    return pairs.join(' AND ');
   }
 };
 
