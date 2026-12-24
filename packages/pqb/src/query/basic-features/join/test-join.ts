@@ -162,6 +162,20 @@ export const testJoin = ({
     expect(getSqlText(joinTo.toSQL())).toBe(initialSql);
   });
 
+  it('should combine multiple object conditions with AND', () => {
+    expectSql(
+      joinTo[join](joinTarget, {
+        [fkey]: pkey,
+        [text]: testDb.sql`${'text'}`,
+      }).toSQL(),
+      sql(
+        `${joinSchemaTable}`,
+        `${fkeySql} = ${pkeySql} AND ${textSql} = $${values.length + 1}`,
+      ),
+      [...values, 'text'],
+    );
+  });
+
   it('should accept object of columns with raw value', () => {
     expectSql(
       joinTo[join](joinTarget, {

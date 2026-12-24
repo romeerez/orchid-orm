@@ -45,6 +45,26 @@ it('should not accept wrong column as join arg', () => {
 describe('using db', () => {
   useTestDatabase();
 
+  it('should join by all columns of the object', async () => {
+    const [id1, id2] = await db.user
+      .pluck('Id')
+      .insertMany([UserData, UserData]);
+    await db.profile.insertMany([
+      { UserId: id1, ProfileKey: UserData.UserKey },
+      { UserId: id2, ProfileKey: 'other' },
+    ]);
+
+    // a cast, because the type requires all columns of the joined table (#1021)
+    const on = {
+      'Profile.UserId': 'User.Id',
+      'Profile.ProfileKey': 'User.UserKey',
+    } as unknown as true;
+
+    const res = await db.user.join(db.profile, on).pluck('User.Id');
+
+    expect(res).toEqual([id1]);
+  });
+
   it('should ignore duplicated joins', async () => {
     await insertMessage();
 
