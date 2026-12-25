@@ -23,7 +23,7 @@ import {
 } from '../../query';
 import { QueryData } from '../../query-data';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
-import { MaybeArray, RecordUnknown } from '../../../utils';
+import { MaybeArray, RecordUnknown, stripTableName } from '../../../utils';
 import { _clone } from '../clone/clone';
 import { throwIfReadOnly } from '../../query.utils';
 
@@ -147,8 +147,7 @@ export const getFromSelectColumns = (
   const queryColumns = new Set<string>();
   from.q.select?.forEach((item) => {
     if (typeof item === 'string') {
-      const index = item.indexOf('.');
-      queryColumns.add(index === -1 ? item : item.slice(index + 1));
+      queryColumns.add(stripTableName(item));
     } else if (item && 'selectAs' in item) {
       for (const column in item.selectAs) {
         queryColumns.add(column);

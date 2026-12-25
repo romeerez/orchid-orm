@@ -164,6 +164,14 @@ export const pushOrNewArray = <Arr extends unknown[]>(
 };
 
 /**
+ * Concatenates two optional arrays, allocating a new array only when both are defined.
+ */
+export const concatOptionalArrays = <T>(
+  a: T[] | undefined,
+  b: T[] | undefined,
+): T[] | undefined => (a && b ? [...a, ...b] : a || b);
+
+/**
  * For code generation: quote a string with a single quote, escape characters.
  * @param s - string to quote
  */
@@ -433,6 +441,14 @@ export const omit = <T, Keys extends keyof T>(
 export const addValue = (values: unknown[], value: unknown) => {
   values.push(value);
   return `$${values.length}`;
+};
+
+/**
+ * Removes the table name from a column name such as `table.column`, if it's there.
+ */
+export const stripTableName = (column: string): string => {
+  const index = column.indexOf('.');
+  return index === -1 ? column : column.slice(index + 1);
 };
 
 export const getFreeAlias = (

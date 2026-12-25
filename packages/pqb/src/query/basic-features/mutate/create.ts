@@ -445,10 +445,7 @@ const processCreateItem = (
       );
 
       if (isQuery(value)) {
-        value = item[key] = joinSubQuery(
-          q as Query,
-          prepareSubQueryForSql(q as Query, value as Query),
-        );
+        value = item[key] = joinSubQuery(q as Query, value as Query);
       }
     }
 

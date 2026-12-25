@@ -293,8 +293,9 @@ export interface QueryData
   // belongs to one run, see `toSqlWithHookSets`
   hookCreateSet?: RecordUnknown[];
   hookUpdateSet?: RecordUnknown[];
-  // values from hooks of the first query, for the second query of `upsert` and `orCreate`
-  upsertSecondHookSets?: HookSet[];
+  // values from hooks of the first query, for the second query of `upsert` and `orCreate`,
+  // and for the query that loads relations after a mutation
+  firstQueryHookSets?: HookSet[];
 
   appendQueries?: SubQueryForSql[];
   asFns?: AsFn[];
@@ -327,6 +328,8 @@ export interface QueryData
   upsertCreateWith?: WithItems;
   upsertCreateAppendQueries?: SubQueryForSql[];
   upsertCreateAsFns?: AsFn[];
+  // `before` hooks of sub-queries in the create data of `upsert` and `orCreate`
+  upsertCreateBefore?: QueryBeforeHook[];
   // only for tha data function, it's called only in toSQL after the first query is made.
   upsertInsert?(): unknown;
 

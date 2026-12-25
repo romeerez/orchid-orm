@@ -25,6 +25,7 @@ import {
 } from '../../adapters/features/sql-session-context';
 import {
   commitSql,
+  concatOptionalArrays,
   emptyArray,
   MaybePromise,
   RecordString,
@@ -245,7 +246,10 @@ export function maybeWrappedThen(
       afterSaveCommitHooks = q.afterSaveCommit;
     } else if (q.type === 'upsert') {
       if (q.upsertSecond) {
-        beforeActionHooks = q.beforeCreate;
+        beforeActionHooks = concatOptionalArrays(
+          q.upsertCreateBefore,
+          q.beforeCreate,
+        );
       } else if (q.upsertUpdate && q.updateData) {
         beforeActionHooks = q.beforeUpdate;
         afterHooks = q.afterUpdate;
@@ -260,13 +264,7 @@ export function maybeWrappedThen(
     }
   }
 
-  const { before } = q;
-  const beforeHooks =
-    before && beforeActionHooks
-      ? [...before, ...beforeActionHooks]
-      : before
-        ? before
-        : beforeActionHooks;
+  const beforeHooks = concatOptionalArrays(q.before, beforeActionHooks);
 
   const state = this.internal.asyncStorage.getStore();
   if (
@@ -349,9 +347,9 @@ const then = async (
   const localError = queryError;
 
   try {
-    let hookSets = query.upsertSecondHookSets;
+    let hookSets = query.firstQueryHookSets;
     // only for this run
-    if (hookSets) query.upsertSecondHookSets = undefined;
+    if (hookSets) query.firstQueryHookSets = undefined;
     if (beforeHooks) {
       hookSets ??= [];
       await Promise.all(callBeforeHooks(q, beforeHooks, hookSets));
@@ -427,13 +425,6 @@ const then = async (
         sql = undefined;
       }
 
-      if (runAfterQuery) {
-        const r = await runAfterQuery(queryResult, hookSets);
-        if (r) {
-          return resolve ? resolve(r.result) : r.result;
-        }
-      }
-
       if (localSql.cteHooks?.hasSelect) {
         const lastRowI = queryResult.rows.length - 1;
         const lastFieldI = queryResult.fields.length - 1;
@@ -455,6 +446,14 @@ const then = async (
           for (const row of queryResult.rows) {
             row.length = lastFieldI;
           }
+        }
+      }
+
+      // must go after removing the CTE hook row, because it checks `rowCount`
+      if (runAfterQuery) {
+        const r = await runAfterQuery(queryResult, hookSets);
+        if (r) {
+          return resolve ? resolve(r.result) : r.result;
         }
       }
 
@@ -774,6 +773,7 @@ const then = async (
         result,
         startingSavepoint,
         renames,
+        hookSets,
       ) ||
       /**
        * In case when we have MutativeQueriesSelectRelations, the first query does insert/update/delete,
