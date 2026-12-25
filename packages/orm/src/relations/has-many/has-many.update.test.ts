@@ -12,6 +12,8 @@ import {
   TagData,
   db,
 } from 'test-utils';
+import { createTableFactory } from '../../orm-table/table';
+import { orchidORMWithAdapter } from '../../orm-instance/orm-instance';
 
 const activeMessageData = { ...MessageData, Active: true };
 
@@ -743,7 +745,7 @@ describe('hasMany update', () => {
 
         const ids = await db.message.pluck('Id').order('Id');
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: ids[0] }, { Id: ids[1] }, { Id: ids[2] }],
@@ -2119,6 +2121,277 @@ describe('hasMany update', () => {
   });
 
   describe('combined', () => {
+    describe('setting values in hooks', () => {
+      const { defineTable } = createTableFactory({ schema: 'schema' });
+      const setOnCreate = jest.fn(() => 'created');
+      beforeEach(() => setOnCreate.mockClear());
+
+      const LocalUserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        password: t.text(),
+      })).relations((user) => ({
+        posts: user('id').hasMany(() => LocalPostTable('userId')),
+        otherPosts: user('id').hasMany(() => LocalPostTable('userIdNoFkey')),
+      }));
+
+      const LocalPostTable = defineTable('post', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.name('user_id').integer().nullable(),
+        userIdNoFkey: t.name('user_id_no_fkey').integer().nullable(),
+        title: t.text(),
+        body: t
+          .text()
+          .default('initial')
+          .setOnCreate(setOnCreate)
+          .setOnUpdate(() => 'updated'),
+      })).relations((post) => ({
+        postTags: post('id').hasMany(() => LocalPostTagTable('postId')),
+      }));
+
+      const LocalPostTagTable = defineTable('post_tag', (t) => ({
+        postId: t.name('post_id').integer(),
+        tag: t.text(),
+        active: t
+          .boolean()
+          .nullable()
+          .setOnUpdate(() => true),
+      })).primaryKey(['postId', 'tag']);
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        {
+          user: LocalUserTable,
+          post: LocalPostTable,
+          postTag: LocalPostTagTable,
+        },
+      );
+
+      const createPosts = async (titles: string[]) => {
+        const UserId = await db.user.get('Id').create(UserData);
+        await db.post.insertMany(
+          titles.map((Title) => ({ ...PostData, UserId, Title })),
+        );
+        return UserId;
+      };
+
+      const loadPosts = () =>
+        local.post.order('title').select('title', 'userId', 'body');
+
+      it('should apply `setOnUpdate` to each item in `update`', async () => {
+        const userId = await createPosts(['one', 'two']);
+
+        await local.user.find(userId).update({
+          posts: {
+            update: [
+              { where: { title: 'one' }, data: { title: 'one!' } },
+              { where: { title: 'two' }, data: { title: 'two!' } },
+            ],
+          },
+        });
+
+        expect(await loadPosts()).toEqual([
+          { title: 'one!', userId, body: 'updated' },
+          { title: 'two!', userId, body: 'updated' },
+        ]);
+      });
+
+      it('should apply `setOnUpdate` to records that `set` connects and disconnects', async () => {
+        const userId = await createPosts(['previous']);
+        await db.post.insert({ ...PostData, Title: 'new' });
+
+        await local.user.find(userId).update({
+          posts: { set: { title: 'new' } },
+        });
+
+        expect(await loadPosts()).toEqual([
+          { title: 'new', userId, body: 'updated' },
+          { title: 'previous', userId: null, body: 'updated' },
+        ]);
+      });
+
+      it('should apply `setOnUpdate` and `setOnCreate` in different operations', async () => {
+        const userId = await createPosts([
+          'to disconnect',
+          'to update',
+          'to upsert',
+        ]);
+        const upsertId = await db.post
+          .where({ Title: 'to upsert' })
+          .take()
+          .get('Id');
+
+        await local.user.find(userId).update({
+          posts: {
+            disconnect: { title: 'to disconnect' },
+            update: {
+              where: { title: 'to update' },
+              data: { title: 'to update!' },
+            },
+            upsert: [
+              {
+                findBy: { id: upsertId },
+                update: { title: 'to upsert!' },
+                create: { title: 'unused' },
+              },
+              {
+                findBy: { id: 0 },
+                update: { title: 'unused' },
+                create: { title: 'upserted' },
+              },
+            ],
+            create: [{ title: 'new' }],
+          },
+        });
+
+        expect(await loadPosts()).toEqual([
+          { title: 'new', userId, body: 'created' },
+          { title: 'to disconnect', userId: null, body: 'updated' },
+          { title: 'to update!', userId, body: 'updated' },
+          { title: 'to upsert!', userId, body: 'updated' },
+          { title: 'upserted', userId, body: 'created' },
+        ]);
+      });
+
+      it('should apply `setOnUpdate` in several relations to the same table', async () => {
+        const userId = await createPosts(['one']);
+        await db.post.insert({
+          ...PostData,
+          UserIdNoFkey: userId,
+          Title: 'two',
+        });
+
+        await local.user.find(userId).update({
+          posts: { update: { where: { title: 'one' }, data: { title: '1' } } },
+          otherPosts: {
+            update: { where: { title: 'two' }, data: { title: '2' } },
+          },
+        });
+
+        expect(await loadPosts()).toEqual([
+          { title: '1', userId, body: 'updated' },
+          { title: '2', userId: null, body: 'updated' },
+        ]);
+      });
+
+      it('should apply `setOnUpdate` at deeper levels', async () => {
+        const userId = await createPosts(['one', 'two']);
+        const postIds = await db.post.order('Title').pluck('Id');
+        await db.tag.insertMany([{ Tag: 'a' }, { Tag: 'b' }, { Tag: 'c' }]);
+        await db.postTag.insertMany([
+          { PostId: postIds[0], Tag: 'a' },
+          { PostId: postIds[1], Tag: 'a' },
+        ]);
+
+        await local.user.find(userId).update({
+          posts: {
+            update: [
+              {
+                where: { title: 'one' },
+                data: {
+                  postTags: {
+                    update: { where: { tag: 'a' }, data: { tag: 'b' } },
+                  },
+                },
+              },
+              {
+                where: { title: 'two' },
+                data: {
+                  postTags: {
+                    update: { where: { tag: 'a' }, data: { tag: 'c' } },
+                  },
+                },
+              },
+            ],
+          },
+        });
+
+        expect(
+          await db.postTag.order('Tag').select('PostId', 'Tag', 'Active'),
+        ).toEqual([
+          { PostId: postIds[0], Tag: 'b', Active: true },
+          { PostId: postIds[1], Tag: 'c', Active: true },
+        ]);
+        expect(await loadPosts()).toEqual([
+          { title: 'one', userId, body: 'updated' },
+          { title: 'two', userId, body: 'updated' },
+        ]);
+      });
+
+      it('should apply `setOnCreate` in several relations when `orCreate` creates a record', async () => {
+        const q = local.user
+          .select('id')
+          .find(0)
+          .orCreate({
+            name: 'name',
+            password: 'password',
+            posts: { create: [{ title: 'one' }] },
+            otherPosts: { create: [{ title: 'two' }] },
+          });
+        q.toSQL();
+
+        const { id: userId } = await q;
+
+        expect(await loadPosts()).toEqual([
+          { title: 'one', userId, body: 'created' },
+          { title: 'two', userId: null, body: 'created' },
+        ]);
+        expect(setOnCreate).toHaveBeenCalledTimes(2);
+      });
+
+      it('should call a hook only for the executed branch of `upsert` that has a callback in `where`', async () => {
+        const userId = await createPosts([]);
+
+        await local.user
+          .find(userId)
+          .upsert({
+            update: { posts: { create: [{ title: 'from update' }] } },
+            create: {
+              name: 'name',
+              password: 'password',
+              posts: { create: [{ title: 'from create' }] },
+            },
+          })
+          .where((q) => q.where({ id: userId }));
+
+        expect(await loadPosts()).toEqual([
+          { title: 'from update', userId, body: 'created' },
+        ]);
+        expect(setOnCreate).toHaveBeenCalledTimes(1);
+      });
+
+      it('should call a hook once for a nested write of a sub-query that is removed from another projection', async () => {
+        const userId = await createPosts(['one']);
+        const createUser = local.user.get('name').create({
+          name: 'created user',
+          password: 'password',
+          posts: { create: [{ title: 'new' }] },
+        });
+        // `get` replaces the selected `createUser`
+        const getName = local.user
+          .select({ dropped: () => createUser })
+          .find(userId)
+          .get('name');
+
+        await local.user
+          .with('q', createUser)
+          .find(userId)
+          .update({
+            posts: {
+              update: {
+                where: { title: 'one' },
+                data: { title: () => getName },
+              },
+            },
+          });
+
+        expect(await db.post.order('Title').pluck('Title')).toEqual(
+          [UserData.Name, 'new'].sort(),
+        );
+        expect(setOnCreate).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('should combine all supported nested operations successfully', async () => {
       const chatId = await db.chat.get('IdOfChat').create(ChatData);
 

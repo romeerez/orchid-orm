@@ -1103,7 +1103,7 @@ describe('hasAndBelongsToMany update', () => {
 
         const hookData = await db.chat.select('IdOfChat').order('IdOfChat');
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(hookData, expect.any(Db));
       });
@@ -1136,7 +1136,7 @@ describe('hasAndBelongsToMany update', () => {
 
         const ids = await db.chat.pluck('IdOfChat').order('IdOfChat');
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ IdOfChat: ids[0] }, { IdOfChat: ids[1] }],

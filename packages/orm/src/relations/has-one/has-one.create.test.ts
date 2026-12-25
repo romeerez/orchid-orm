@@ -598,7 +598,7 @@ describe('hasOne create', () => {
 
         expect(getQueriesCount()).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate.mock.calls).toEqual([
           [[{ Id: ids[0] }, { Id: ids[1] }], expect.any(Db)],
@@ -1020,14 +1020,14 @@ describe('hasOne create', () => {
 
         const ids = await db.profile.pluck('Id').order('Id');
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: ids[0] }],
           expect.any(Db),
         );
 
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(
           [{ Id: ids[1] }],

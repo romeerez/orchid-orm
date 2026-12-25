@@ -870,7 +870,7 @@ describe('hasMany create', () => {
 
         expect(getQueriesCount()).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: ids[0] }, { Id: ids[1] }, { Id: ids[2] }, { Id: ids[3] }],
@@ -1172,7 +1172,7 @@ describe('hasMany create', () => {
 
         expect(getQueriesCount()).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [
@@ -1214,7 +1214,7 @@ describe('hasMany create', () => {
 
         const messages = await db.message.select('Id').order('Id');
 
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(messages, expect.any(Db));
       });
@@ -1265,7 +1265,7 @@ describe('hasMany create', () => {
 
         expect(getQueriesCount()).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(4);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: ids[0] }, { Id: ids[1] }],
@@ -1276,7 +1276,7 @@ describe('hasMany create', () => {
           .whereNot({ Id: { in: ids } })
           .order('Id')
           .select('Id');
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(4);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(created, expect.any(Db));
       });
@@ -1540,10 +1540,10 @@ describe('hasMany create', () => {
           },
         });
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith([{ Id }], expect.any(Db));
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(
           [expect.objectContaining({ Id: expect.any(Number) })],

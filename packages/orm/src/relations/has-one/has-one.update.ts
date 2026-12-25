@@ -113,15 +113,21 @@ export const hasOneUpdate = (
 
     nullifyOrDeleteQuery.q.returnType = 'void';
 
-    if (setQuery && setConnectedAs) {
-      // A `before` hook sets values only in the first query that has it:
-      // keep it for the query that disconnects.
-      prepareSubQueryForSql(querySelf, nullifyOrDeleteQuery);
+    // Collect disconnect hooks first, so the disconnected record keeps its hook values
+    // when this update is used as a sub-query (#1144).
+    prepareSubQueryForSql(querySelf, nullifyOrDeleteQuery, true);
 
+    if (setQuery && setConnectedAs) {
       _appendQuery(querySelf, setQuery, noop, setConnectedAs);
     }
 
-    _appendQuery(querySelf, nullifyOrDeleteQuery, ids.setAppendedAs);
+    _appendQuery(
+      querySelf,
+      nullifyOrDeleteQuery,
+      ids.setAppendedAs,
+      undefined,
+      true,
+    );
 
     if (params.create) {
       const createQuery = _queryInsert(

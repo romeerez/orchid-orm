@@ -320,7 +320,7 @@ describe('hasAndBelongsToMany create', () => {
           .select('IdOfChat', 'ChatKey')
           .order('IdOfChat');
 
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(ids, expect.any(Db));
       });
@@ -978,7 +978,7 @@ describe('hasAndBelongsToMany create', () => {
           .select('IdOfChat', 'ChatKey')
           .order('IdOfChat');
 
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(ids, expect.any(Db));
       });
@@ -994,7 +994,7 @@ describe('hasAndBelongsToMany create', () => {
           .select('IdOfChat', 'ChatKey')
           .order('IdOfChat');
 
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(4);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(ids, expect.any(Db));
       });
