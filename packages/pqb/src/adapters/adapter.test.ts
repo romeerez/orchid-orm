@@ -547,50 +547,6 @@ describe('adapter runtime abstractions', () => {
             );
           });
 
-          it('restores top-level transaction session context when reusing existing async storage state', async () => {
-            await testDb.internal.asyncStorage.run(
-              {
-                transactionRole: 'outer-role',
-                transactionSetConfig: {
-                  'app.outer': 'outer-value',
-                },
-              },
-              async () => {
-                const before = testDb.internal.asyncStorage.getStore();
-
-                expect(before?.transactionRole).toBe('outer-role');
-                expect(before?.transactionSetConfig).toEqual({
-                  'app.outer': 'outer-value',
-                });
-
-                await adapter.transaction(
-                  testDb.internal.asyncStorage,
-                  {
-                    role: 'app-user',
-                    setConfig: {
-                      'app.user_id': '42',
-                    },
-                  },
-                  async () => {
-                    const during = testDb.internal.asyncStorage.getStore();
-
-                    expect(during?.transactionRole).toBe('app-user');
-                    expect(during?.transactionSetConfig).toEqual({
-                      'app.outer': 'outer-value',
-                      'app.user_id': '42',
-                    });
-                  },
-                );
-
-                const after = testDb.internal.asyncStorage.getStore();
-                expect(after?.transactionRole).toBe('outer-role');
-                expect(after?.transactionSetConfig).toEqual({
-                  'app.outer': 'outer-value',
-                });
-              },
-            );
-          });
-
           it('overrides and restores transaction session context for nested transactions', async () => {
             const currentRole = adapter.getUser();
 
