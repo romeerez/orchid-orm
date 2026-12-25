@@ -33,7 +33,7 @@ import {
   pushOrNewArray,
   RecordUnknown,
 } from '../../../utils';
-import { isExpression } from '../../expressions/expression';
+import { Expression, isExpression } from '../../expressions/expression';
 import { throwOnReadOnlyUpdate } from '../../query.utils';
 import { OrchidOrmInternalError } from '../../errors';
 import { ensureCTECount } from '../../extra-features/hooks/hooks.sql';
@@ -431,14 +431,21 @@ const makeUpdateManyValuesSql = (
 ) => {
   const shape = query.shape as ColumnsShape;
 
-  const keysSet = new Set<string>();
+  // Positions of the columns in `VALUES`, taken from the first row:
+  // other rows can have a different order of keys.
+  const keyIndexes = new Map<string, number>();
+  const casts: string[] = [];
+  // Reused for all rows: every row sets all cells, or throws.
+  const cells: unknown[] = [];
+  // Check for SQL expressions before encoding,
+  // so that results of `encode` stay bound parameters.
+  const isSqlCell: boolean[] = [];
   const valueRows: string[] = [];
   const quotedColumnNames: string[] = [];
   const { data } = updateMany;
 
   for (let i = 0; i < data.length; i++) {
     const row = data[i];
-    const cells: string[] = [];
     let keysInRow = 0;
 
     for (const key in row) {
@@ -453,35 +460,47 @@ const makeUpdateManyValuesSql = (
       if (column.data.virtual) continue;
       throwOnReadOnlyUpdate(query, column, key);
 
-      keysInRow++;
-
-      if (isExpression(value)) {
-        cells.push(value.toSQL(ctx, quotedAs));
-      } else {
-        if (column.data.encode && value !== null) {
-          value = column.data.encode(value);
-        }
-
-        cells.push(addValue(ctx.values, value));
+      const isSql = isExpression(value);
+      if (!isSql && column.data.encode && value !== null) {
+        value = column.data.encode(value);
       }
+
+      let index: number | undefined = keysInRow++;
 
       // Cast the first VALUES row so Postgres can infer column types,
       // and collect the alias column names once.
       if (i === 0) {
-        keysSet.add(key);
-        cells[cells.length - 1] += `::${getColumnCastType(column)}`;
+        keyIndexes.set(key, index);
+        casts.push(`::${getColumnCastType(column)}`);
         quotedColumnNames.push(`"${columnName}"`);
 
         if (!usedSetKeys.has(key)) {
           set.push(`"${shape[key].data.name || key}" = "v"."${columnName}"`);
         }
-      } else if (!keysSet.has(key)) {
-        throwOnDifferentColumns(query, keysSet, row, i);
+      } else {
+        index = keyIndexes.get(key);
+        if (index === undefined) {
+          return throwOnDifferentColumns(query, keyIndexes, row, i);
+        }
       }
+
+      cells[index] = value;
+      isSqlCell[index] = isSql;
     }
 
-    if (keysInRow < keysSet.size) {
-      throwOnDifferentColumns(query, keysSet, row, i);
+    if (keysInRow < keyIndexes.size) {
+      throwOnDifferentColumns(query, keyIndexes, row, i);
+    }
+
+    // Number parameters in the column order of the first row,
+    // so that a different order of keys in later rows keeps the SQL the same.
+    for (let c = 0; c < cells.length; c++) {
+      const value = cells[c];
+      const cell = isSqlCell[c]
+        ? (value as Expression).toSQL(ctx, quotedAs)
+        : addValue(ctx.values, value);
+
+      cells[c] = i === 0 ? cell + casts[c] : cell;
     }
 
     valueRows.push(`(${cells.join(', ')})`);
@@ -494,14 +513,14 @@ const makeUpdateManyValuesSql = (
 
 const throwOnDifferentColumns = (
   query: ToSQLQuery,
-  keysSet: Set<string>,
+  keyIndexes: Map<string, number>,
   row: RecordUnknown,
   i: number,
 ) => {
   throw new OrchidOrmInternalError(
     query,
-    `Row ${i} has different columns than row 0. Expected: [${[...keysSet].join(
-      ', ',
-    )}], got: [${Object.keys(row).join(', ')}]`,
+    `Row ${i} has different columns than row 0. Expected: [${[
+      ...keyIndexes.keys(),
+    ].join(', ')}], got: [${Object.keys(row).join(', ')}]`,
   );
 };
