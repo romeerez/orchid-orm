@@ -612,6 +612,22 @@ describe('hooks', () => {
       });
     });
 
+    it('should set values from `before` hooks in the table of a deeply nested query', async () => {
+      const taskId = () =>
+        db.task
+          .beforeCreate(({ set }) => set({ TaskKey: 'from hook' }))
+          .get('Id')
+          .insert({ Title: 'title' });
+
+      await db.user.insert({
+        ...UserData,
+        Age: () =>
+          User.get('Age').insert({ ...UserData, Name: 'nested', Age: taskId }),
+      });
+
+      expect(await db.task.pluck('TaskKey')).toEqual(['from hook']);
+    });
+
     it('supports having multiple cte-hook queries in a select query', async () => {
       await db.user.getOptional('Id').where({
         Id: () => User.get('Id').insert(UserData),
