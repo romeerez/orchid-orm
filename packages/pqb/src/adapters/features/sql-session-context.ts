@@ -22,6 +22,16 @@ export interface SqlSessionState {
   setConfig?: Record<string, string | number | boolean>;
 }
 
+/**
+ * Role and config of `withOptions` or a nested transaction, with those of the nested transactions around it.
+ */
+export interface SqlSessionScope extends SqlSessionState {
+  /**
+   * Role and config of nested transactions, applied around each query before those of this scope.
+   */
+  nestedSqlSession?: SqlSessionScope;
+}
+
 export interface SqlSessionContextSetupResult {
   roleSetupSql?: string;
   configSetupSql?: string;
@@ -95,10 +105,13 @@ export const sqlSessionContextMergeStorageState = (
   };
 };
 
+/**
+ * Returns the role and config to apply around a query: those of `withOptions` over those of nested transactions.
+ */
 export const sqlSessionContextGetStateFromAsyncState = (
-  state: SqlSessionState | undefined,
-): SqlSessionState | undefined => {
-  return state?.role || state?.setConfig ? state : undefined;
+  state: SqlSessionScope | undefined,
+): SqlSessionScope | undefined => {
+  return state?.role || state?.setConfig ? state : state?.nestedSqlSession;
 };
 
 export const sqlSessionContextComputeSetup = (
@@ -153,12 +166,14 @@ export const sqlSessionContextBuildConfigRestoreBatchSql = (
 };
 
 export const sqlSessionContextHasState = (
-  state: SqlSessionState | undefined,
+  state: SqlSessionScope | undefined,
 ): boolean => {
   if (!state) return false;
   return (
     state.role !== undefined ||
-    (state.setConfig !== undefined && Object.keys(state.setConfig).length > 0)
+    (state.setConfig !== undefined &&
+      Object.keys(state.setConfig).length > 0) ||
+    sqlSessionContextHasState(state.nestedSqlSession)
   );
 };
 
@@ -242,12 +257,16 @@ export const sqlSessionContextExecuteInTransaction = async <
   T extends QueryResult,
 >(
   query: SqlSessionContextQueryFn,
-  { role, setConfig }: SqlSessionState,
+  sqlSessionState: SqlSessionScope,
   mainQuery: () => Promise<T>,
 ): Promise<T> => {
   const settings: [name: string, value: unknown][] = [];
-  if (role !== undefined) settings.push(['role', role]);
-  if (setConfig) settings.push(...Object.entries(setConfig));
+  let scope: SqlSessionScope | undefined = sqlSessionState;
+  for (; scope; scope = scope.nestedSqlSession) {
+    const { role, setConfig } = scope;
+    if (setConfig) settings.unshift(...Object.entries(setConfig));
+    if (role !== undefined) settings.unshift(['role', role]);
+  }
   if (!settings.length) return mainQuery();
 
   // Restoring goes in the reverse order: a later setting can change the same parameter,

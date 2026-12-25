@@ -27,6 +27,7 @@ import {
   sqlSessionContextExecute,
   sqlSessionContextExecuteInTransaction,
   SqlSessionContextSetupResult,
+  SqlSessionScope,
   SqlSessionState,
 } from './features/sql-session-context';
 import {
@@ -846,7 +847,12 @@ const transaction = <T>(
       }
 
       try {
-        return await cb(transactionAdapter);
+        return await (nestedSqlSession
+          ? (asyncStorage as AsyncStateStorage).run(
+              { ...state, nestedSqlSession },
+              () => cb(transactionAdapter),
+            )
+          : cb(transactionAdapter));
       } finally {
         if (state) {
           state.transactionId = parentTransactionId;
@@ -860,6 +866,7 @@ const transaction = <T>(
       ...options,
       role: undefined,
       setConfig: undefined,
+      nestedSqlSession: undefined,
       transactionAdapter,
       transactionId,
       transactionRole: options?.role,
@@ -869,7 +876,24 @@ const transaction = <T>(
     return asyncStorage.run(ctx.state, () => cb(transactionAdapter));
   };
 
-  transactionAdapter ??= state?.transactionAdapter;
+  let nestedSqlSession: SqlSessionScope | undefined;
+  if (!transactionAdapter && state?.transactionAdapter) {
+    transactionAdapter = state.transactionAdapter;
+
+    if (options?.role || options?.setConfig) {
+      // Setting `role` and `setConfig` for the savepoint would affect parallel queries of the parent on the same connection,
+      // so each query of the nested transaction applies them by itself.
+      nestedSqlSession = {
+        // an empty role is ignored, as in a top-level transaction
+        role: options.role || undefined,
+        setConfig: options.setConfig,
+        nestedSqlSession: state.nestedSqlSession,
+      };
+      options = { ...options, role: undefined, setConfig: undefined };
+      // share after-commit hooks with the nested transaction's copy of the state
+      state.afterCommit ??= [];
+    }
+  }
 
   if (transactionAdapter) {
     return nestedTransaction(
@@ -1009,15 +1033,17 @@ const nestedTransaction = async <T>(
     options?.log,
     async () => {
       const setRoleSql = getSetRoleSql(parentRole, options);
-      if (setRoleSql) {
-        // awaited by await below
-        driverAdapter.queryClient(client, setRoleSql);
-      }
-
       const setConfigSql = getSetConfigSql(parentSetConfig, options);
-      if (setConfigSql) {
-        // awaited by await below
-        driverAdapter.queryClient(client, setConfigSql);
+      let setup: Promise<unknown> | undefined;
+      if (setRoleSql || setConfigSql) {
+        // Don't await it before the callback:
+        // a parallel transaction could set its role and config before the first query of this one.
+        setup = Promise.all([
+          setRoleSql && driverAdapter.queryClient(client, setRoleSql),
+          setConfigSql && driverAdapter.queryClient(client, setConfigSql),
+        ]);
+        // it is awaited below, but can reject before that
+        setup.catch(noop);
       }
 
       let result;
@@ -1025,6 +1051,9 @@ const nestedTransaction = async <T>(
         result = await cb(new TransactionAdapterClass(adapter, client));
         // config is reverted by rollback to savepoint, role is not reverted and it is undone manually in the finally section
       } finally {
+        // its error is the cause of errors of the callback
+        if (setup) await setup;
+
         const resetRoleSql = getResetRoleSql(parentRole, options);
         if (resetRoleSql) {
           await driverAdapter.queryClient(client, resetRoleSql);

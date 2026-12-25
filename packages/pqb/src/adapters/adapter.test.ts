@@ -697,6 +697,46 @@ describe('adapter runtime abstractions', () => {
             });
           });
 
+          it('keeps role and setConfig of nested transactions apart when they start in parallel', async () => {
+            const currentRole = adapter.getUser();
+
+            await adapter.transaction(undefined, undefined, async (trx) => {
+              const getContext = async () => {
+                const { rows } = await trx.query(
+                  `SELECT current_role "role", current_setting('app.setting') "setting"`,
+                );
+                return rows[0];
+              };
+
+              // the savepoint of the second transaction is inside the first one, so it must be released first
+              const secondEnded = Promise.withResolvers<void>();
+
+              const contexts = await Promise.all([
+                trx.transaction(
+                  undefined,
+                  { role: 'app-user', setConfig: { 'app.setting': '1' } },
+                  async () => {
+                    const context = await getContext();
+                    await secondEnded.promise;
+                    return context;
+                  },
+                ),
+                trx
+                  .transaction(
+                    undefined,
+                    { role: currentRole, setConfig: { 'app.setting': '2' } },
+                    getContext,
+                  )
+                  .finally(secondEnded.resolve),
+              ]);
+
+              expect(contexts).toEqual([
+                { role: 'app-user', setting: '1' },
+                { role: currentRole, setting: '2' },
+              ]);
+            });
+          });
+
           it('restores role and setConfig after nested transaction failure', async () => {
             const currentRole = adapter.getUser();
 
@@ -761,6 +801,16 @@ describe('adapter runtime abstractions', () => {
                 expect(tenantId).toMatchObject({ rows: [{ tenantId: '' }] });
               },
             );
+          });
+
+          it('rejects a nested transaction with the error of setting its role', async () => {
+            await expect(
+              adapter.transaction(undefined, undefined, (trx) =>
+                trx.transaction(undefined, { role: 'missing-role' }, () =>
+                  trx.query('SELECT 1'),
+                ),
+              ),
+            ).rejects.toThrow('role "missing-role" does not exist');
           });
 
           it('applies role and setConfig of a nested transaction after a previous one threw synchronously', async () => {

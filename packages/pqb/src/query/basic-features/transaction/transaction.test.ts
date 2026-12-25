@@ -432,6 +432,23 @@ describe('transaction', () => {
       expect(hook3).toHaveBeenCalled();
     });
 
+    it('should run a hook of a nested transaction with setConfig after the outermost transaction commit', async () => {
+      const hook = jest.fn();
+
+      await db.$transaction(async () => {
+        await db.$transaction(
+          { setConfig: { 'app.nested': '1' } },
+          async () => {
+            db.$afterCommit(hook);
+          },
+        );
+
+        expect(hook).not.toHaveBeenCalled();
+      });
+
+      expect(hook).toHaveBeenCalledTimes(1);
+    });
+
     it('should not run if the transaction fails', async () => {
       const hook1 = jest.fn();
       const hook2 = jest.fn();

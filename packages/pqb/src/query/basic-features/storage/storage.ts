@@ -9,13 +9,16 @@ import {
   sqlSessionContextMergeStorageState,
   sqlSessionContextSetStorageOptions,
 } from '../../../adapters/features/sql-session-context';
-import type { SqlSessionState } from '../../../adapters/features/sql-session-context';
+import type {
+  SqlSessionScope,
+  SqlSessionState,
+} from '../../../adapters/features/sql-session-context';
 import { PickQueryQ, PickQueryQAndInternal } from '../../pick-query-types';
 import { QuerySchema } from '../schema/schema';
 
 export type { SqlSessionState } from '../../../adapters/features/sql-session-context';
 
-export interface AsyncState extends SqlSessionState {
+export interface AsyncState extends SqlSessionScope {
   // Database adapter that is connected to a currently running transaction.
   transactionAdapter?: TransactionAdapter;
   // Number of transaction nesting.

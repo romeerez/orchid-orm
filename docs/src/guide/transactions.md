@@ -179,7 +179,10 @@ If the nested transaction rolls back to its savepoint, Postgres rolls back the n
 
 This is different from `$withOptions({ role, setConfig }, cb)`.
 `$withOptions` is query-scoped: it reconciles SQL session state around each query, so it is useful when the work is not intentionally wrapped in one transaction.
-Transaction options are applied once for a transaction and are lower overhead for request-scoped RLS work that is already transaction-bound.
+
+Options of a top-level transaction are applied once and are lower overhead for request-scoped RLS work that is already transaction-bound.
+Options of a nested transaction are applied around each of its queries, so they don't affect queries of the parent transaction running in parallel.
+Test transactions are an exception: a `$transaction` inside them applies its options once, as a top-level one does.
 
 Explicit transactions opened inside a `$withOptions` callback still inherit the query-scoped SQL session context:
 
@@ -197,6 +200,8 @@ await db.$withOptions(
   },
 );
 ```
+
+When both `$withOptions` and a transaction inside it set the role or the same setting, `$withOptions` takes precedence.
 
 This works consistently across supported adapters (`node-postgres`, `postgres-js`, and Bun SQL) even though their internal connection handling differs.
 
