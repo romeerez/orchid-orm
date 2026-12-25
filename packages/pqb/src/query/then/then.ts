@@ -1017,16 +1017,37 @@ export const handleResult: HandleResult = (
             const hookSelect = sql.tableHook?.select;
             for (const row of rows) {
               for (const key in row) {
-                if (!hookSelect?.has(key)) {
-                  row[key] = parser(row[key]);
+                const hookColumn = hookSelect?.get(key);
+                // `as` is the key when the hook requires the selected column itself
+                const parse = hookColumn
+                  ? hookColumn.as === key && q.q.defaultParsers?.[key]
+                  : parser;
+                if (parse) {
+                  row[key] = parse(row[key]);
                 }
               }
             }
           }
         }
-      } else if (parsers) {
-        for (const row of rows) {
-          parseRecord(parsers, row);
+      } else {
+        if (q.q.returnType === 'pluck') {
+          // the parser of `pluck` isn't stored by the column name, but records are parsed by names
+          const column = q.q.select?.[0];
+          const parse =
+            typeof column === 'string' &&
+            !parsers?.[column] &&
+            q.q.defaultParsers?.[column];
+          if (parse) {
+            for (const row of rows) {
+              if (column in row) row[column] = parse(row[column]);
+            }
+          }
+        }
+
+        if (parsers) {
+          for (const row of rows) {
+            parseRecord(parsers, row);
+          }
         }
       }
 

@@ -382,6 +382,87 @@ describe('hooks', () => {
       );
     });
 
+    describe('query returning a value', () => {
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          title: t
+            .name('name')
+            .text()
+            .parse((title) => `title ${title}`),
+          password: t
+            .text()
+            .selectSql((column) => sql`${column}::text`.type((t) => t.text()))
+            .parse((password) => `password ${password}`),
+          age: t
+            .integer()
+            .nullable()
+            .parseNull(() => 'no age'),
+        }),
+        undefined,
+        { schema: () => 'schema' },
+      );
+      const data = { title: 'a', password: 'b' };
+
+      it.each([
+        { hookColumns: ['title'] },
+        { hookColumns: ['password'] },
+        { hookColumns: ['title', 'password'] },
+      ] as { hookColumns: ('title' | 'password')[] }[])(
+        'should parse the value once when hooks require $hookColumns',
+        async ({ hookColumns }) => {
+          const q = table.afterSave(hookColumns, () => {});
+
+          expect(await q.get('title').create(data)).toBe('title a');
+          expect(await q.get('password').create(data)).toBe('password b');
+          expect(await q.getOptional('password').create(data)).toBe(
+            'password b',
+          );
+          expect(await q.pluck('title').createMany([data])).toEqual([
+            'title a',
+          ]);
+          expect(await q.pluck('password').createMany([data])).toEqual([
+            'password b',
+          ]);
+        },
+      );
+
+      it('should pass the parsed value to a hook that requires the same column', async () => {
+        const fn = jest.fn();
+        const q = table.afterCreate(['password'], (data) => fn(data));
+
+        await q.get('password').create(data);
+        await q.pluck('password').createMany([data]);
+
+        expect(fn.mock.calls).toEqual([
+          [[{ password: 'password b' }]],
+          [[{ password: 'password b' }]],
+        ]);
+      });
+
+      it('should parse `null` with `parseNull`', async () => {
+        const q = table.afterCreate(['age'], () => {});
+
+        expect(await q.get('age').create(data)).toBe('no age');
+        expect(await q.pluck('age').createMany([data])).toEqual(['no age']);
+      });
+
+      it('should return the value selected last when a hook requires it', async () => {
+        const fn = jest.fn();
+
+        const id = await table
+          .afterCreate(['id'], (data) => fn(data))
+          .select({ id: 'title' })
+          .get('title')
+          .get('id')
+          .create(data);
+
+        expect(id).toEqual(expect.any(Number));
+        expect(fn.mock.calls).toEqual([[[{ id }]]]);
+      });
+    });
+
     it('should pass columns with `selectSql` to hooks and return only the selected columns', async () => {
       const table = testDb(
         'user',
