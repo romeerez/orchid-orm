@@ -31,6 +31,7 @@ import {
   addValue,
   emptyObject,
   pushOrNewArray,
+  quoteIdentifier,
   RecordUnknown,
 } from '../../../utils';
 import { Expression, isExpression } from '../../expressions/expression';
@@ -377,7 +378,7 @@ const applySet = (
     if (value === undefined || key in skipColumns) continue;
 
     set.push(
-      `"${shape[key].data.name || key}" = ${processValue(
+      `${quoteIdentifier(shape[key].data.name || key)} = ${processValue(
         ctx,
         query,
         QueryClass,
@@ -411,7 +412,7 @@ const processValue = (
         subQuery as unknown as SubQueryForSql,
       )})`;
     } else if ('op' in value && 'arg' in value) {
-      return `"${(query.shape as ColumnsShape)[key].data.name || key}" ${
+      return `${quoteIdentifier((query.shape as ColumnsShape)[key].data.name || key)} ${
         (value as { op: string }).op
       } ${addValue(ctx.values, (value as { arg: unknown }).arg)}`;
     }
@@ -472,10 +473,11 @@ const makeUpdateManyValuesSql = (
       if (i === 0) {
         keyIndexes.set(key, index);
         casts.push(`::${getColumnCastType(column)}`);
-        quotedColumnNames.push(`"${columnName}"`);
+        const quotedColumnName = quoteIdentifier(columnName);
+        quotedColumnNames.push(quotedColumnName);
 
         if (!usedSetKeys.has(key)) {
-          set.push(`"${shape[key].data.name || key}" = "v"."${columnName}"`);
+          set.push(`${quotedColumnName} = "v".${quotedColumnName}`);
         }
       } else {
         index = keyIndexes.get(key);

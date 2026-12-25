@@ -29,6 +29,7 @@ import {
   addValue,
   emptyArray,
   pushOrNewArray,
+  quoteIdentifier,
   RecordUnknown,
   stripTableName,
   toArray,
@@ -107,8 +108,8 @@ export const makeInsertSql = (
       ));
   }
 
-  const quotedColumns = columns.map(
-    (column) => `"${shape[column]?.data.name || column}"`,
+  const quotedColumns = columns.map((column) =>
+    quoteIdentifier(shape[column]?.data.name || column),
   );
 
   let runtimeDefaults: (() => unknown)[] | undefined;
@@ -119,7 +120,7 @@ export const makeInsertSql = (
     for (const key of q.internal.runtimeDefaultColumns) {
       if (!columns.includes(key)) {
         const column = shape[key];
-        quotedColumns.push(`"${column.data.name || key}"`);
+        quotedColumns.push(quoteIdentifier(column.data.name || key));
         runtimeDefaults.push(column.data.runtimeDefault as () => unknown);
         runtimeDefaultColumns.push(key);
       }
@@ -134,7 +135,7 @@ export const makeInsertSql = (
     const key = Object.keys(q.shape)[0];
     if (key) {
       const column = q.shape[key] as unknown as Column.Pick.Data;
-      quotedColumns[0] = `"${column?.data.name || key}"`;
+      quotedColumns[0] = quoteIdentifier(column?.data.name || key);
 
       // for `create({})` case: `{}` is transformed into `[[]]`,
       // we replace it with `[[undefined]]`, and it generates SQL `VALUES (DEFAULT)`
@@ -146,7 +147,7 @@ export const makeInsertSql = (
 
   // `insertWith` queries are applied only once, need to ignore if `ctx.hasNonSelect` is changed below.
   const hasNonSelect = ctx.hasNonSelect;
-  const returningQuotedAs = query.as ? `"${query.as}"` : quotedAs;
+  const returningQuotedAs = query.as ? quoteIdentifier(query.as) : quotedAs;
   const insertAlias = getQueryRelationAliasForAs(q, query.as);
   quotedAs = insertAlias || quotedAs;
 
@@ -221,14 +222,14 @@ export const makeInsertSql = (
         ...columns.slice(queryColumnsCount || 0).map((key) => {
           const column = shape[key];
           return column
-            ? `${insertManyFromValuesAs}."${column.data.name || key}"::${
+            ? `${insertManyFromValuesAs}.${quoteIdentifier(column.data.name || key)}::${
                 column.dataType
               }`
-            : `${insertManyFromValuesAs}."${key}"`;
+            : `${insertManyFromValuesAs}.${quoteIdentifier(key)}`;
         }),
       );
 
-      sqlState.selectFromSql = ` SELECT ${selectList.join(', ')} FROM "${as}",`;
+      sqlState.selectFromSql = ` SELECT ${selectList.join(', ')} FROM ${quoteIdentifier(as)},`;
     }
   }
 
@@ -351,19 +352,21 @@ const pushOnConflictSql = (
   const { target } = query.onConflict;
   if (target) {
     if (typeof target === 'string') {
-      ctx.sql.push(`("${shape[target]?.data.name || target}")`);
+      ctx.sql.push(`(${quoteIdentifier(shape[target]?.data.name || target)})`);
     } else if (Array.isArray(target)) {
       ctx.sql.push(
         `(${target.reduce(
           (sql, item, i) =>
-            sql + (i ? ', ' : '') + `"${shape[item]?.data.name || item}"`,
+            sql +
+            (i ? ', ' : '') +
+            quoteIdentifier(shape[item]?.data.name || item),
           '',
         )})`,
       );
     } else if ('toSQL' in target) {
       ctx.sql.push(target.toSQL(ctx, quotedAs));
     } else {
-      ctx.sql.push(`ON CONSTRAINT "${target.constraint}"`);
+      ctx.sql.push(`ON CONSTRAINT ${quoteIdentifier(target.constraint)}`);
     }
   }
 
@@ -374,8 +377,8 @@ const pushOnConflictSql = (
     const { merge } = query.onConflict;
     if (merge) {
       if (typeof merge === 'string') {
-        const name = shape[merge]?.data.name || merge;
-        sql = `DO UPDATE SET "${name}" = excluded."${name}"`;
+        const name = quoteIdentifier(shape[merge]?.data.name || merge);
+        sql = `DO UPDATE SET ${name} = excluded.${name}`;
       } else if ('except' in merge) {
         sql = mergeColumnsSql(columns, quotedColumns, target, [
           ...toArray(merge.except),
@@ -383,8 +386,8 @@ const pushOnConflictSql = (
         ]);
       } else {
         sql = `DO UPDATE SET ${merge.reduce((sql, item, i) => {
-          const name = shape[item]?.data.name || item;
-          return sql + (i ? ', ' : '') + `"${name}" = excluded."${name}"`;
+          const name = quoteIdentifier(shape[item]?.data.name || item);
+          return sql + (i ? ', ' : '') + `${name} = excluded.${name}`;
         }, '')}`;
       }
     } else {
@@ -407,7 +410,7 @@ const pushOnConflictSql = (
         ? val.toSQL(ctx, quotedAs)
         : addValue(ctx.values, val);
 
-      arr.push(`"${shape[key]?.data.name || key}" = ${value}`);
+      arr.push(`${quoteIdentifier(shape[key]?.data.name || key)} = ${value}`);
     }
 
     ctx.sql.push('DO UPDATE SET', arr.join(', '));
