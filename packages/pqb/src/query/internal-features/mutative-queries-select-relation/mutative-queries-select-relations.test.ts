@@ -1056,6 +1056,54 @@ describe('mutative queries select relations', () => {
       expect(res.Id).toBe(ProfileData.Bio);
     });
 
+    it('should delete the requested row after another query aliases the primary key', async () => {
+      await db.$query`CREATE TABLE schema.author (
+        id serial PRIMARY KEY,
+        name text NOT NULL
+      )`;
+      await db.$query`CREATE TABLE schema.book (
+        id serial PRIMARY KEY,
+        author_id integer NOT NULL REFERENCES schema.author(id),
+        title text NOT NULL
+      )`;
+
+      const AuthorTable = defineTable('author', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+      }));
+
+      const BookTable = defineTable('book', (t) => ({
+        id: t.identity().primaryKey(),
+        authorId: t.integer().foreignKey('author', 'id'),
+        title: t.text(),
+      }))
+        .computed((q) => ({
+          url: q.computeAtRuntime(['id'], (book) => `/books/${book.id}`),
+        }))
+        .relations((book) => ({
+          author: book('authorId').belongsTo(() => AuthorTable('id')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        { book: BookTable, author: AuthorTable },
+      );
+
+      await local.author.createMany([{ name: 'Ann' }, { name: 'Bob' }]);
+      const first = await local.book.create({ authorId: 2, title: 'One' });
+      const second = await local.book.create({ authorId: 2, title: 'Two' });
+
+      const books = local.book.select('url', {
+        author: (q) => q.author.select('name'),
+      });
+
+      await books.select({ authorId: 'id' });
+      await books.find(first.id).select('authorId').delete();
+
+      const remaining = await local.book.select('id', 'title').order('id');
+      expect(remaining).toEqual([{ id: second.id, title: 'Two' }]);
+    });
+
     describe('in a batch', () => {
       it('should work when inserting a batch', async () => {
         setMaxBindingParams(5);

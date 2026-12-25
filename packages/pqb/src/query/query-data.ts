@@ -398,5 +398,13 @@ export const pushQueryValueImmutable = <T extends IsQuery>(
 };
 
 export const getClonedQueryData = (query: QueryData): QueryData => {
-  return { ...query };
+  const cloned: QueryData = { ...query };
+  // SQL generation writes aliases onto hookSelect values, so clones must not share them.
+  if (query.hookSelect) {
+    cloned.hookSelect = new Map();
+    for (const [key, value] of query.hookSelect) {
+      cloned.hookSelect.set(key, { ...value });
+    }
+  }
+  return cloned;
 };
