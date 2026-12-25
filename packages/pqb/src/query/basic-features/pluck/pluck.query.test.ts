@@ -26,6 +26,22 @@ describe('pluck', () => {
     assertType<typeof result, Date[]>();
   });
 
+  it('should apply a custom `parse` of the column', async () => {
+    const table = testDb(
+      'user',
+      (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text().parse((name) => `parsed ${name}`),
+      }),
+      undefined,
+      { schema: () => 'schema' },
+    );
+
+    const result = await table.limit(1).pluck('name');
+
+    expect(result).toEqual([`parsed ${UserData.Name}`]);
+  });
+
   it('should support raw expression', async () => {
     const result = await db.user.pluck(
       testDb.sql`123`.type((t) => t.integer()),

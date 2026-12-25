@@ -836,6 +836,39 @@ describe('hasOne update', () => {
       expect(profile.Bio).toBe('updated');
     });
 
+    it('should parse a value of the main record selected with `pluck`', async () => {
+      const { defineTable } = createTableFactory({ schema: 'schema' });
+
+      const UserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text().parse((name) => `parsed ${name}`),
+      })).relations((user) => ({
+        profile: user('id').hasOne(() => ProfileTable('userId')),
+      }));
+
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.name('user_id').integer(),
+        bio: t.text().nullable(),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const id = await db.user
+        .get('Id')
+        .create({ ...UserData, profile: { create: ProfileData } });
+
+      const names = await local.user
+        .where({ id })
+        .pluck('name')
+        .update({ profile: { update: { bio: 'updated' } } });
+
+      expect(names).toEqual([`parsed ${UserData.Name}`]);
+    });
+
     it('should update related record in upsert update branch', async () => {
       const user = await db.user.create({
         ...UserData,
