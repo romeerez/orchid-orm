@@ -939,6 +939,156 @@ describe('hooks', () => {
       },
     );
 
+    it('should work for createManyFrom when the source selects several columns in one object', async () => {
+      await User.insert(UserData);
+      jest.clearAllMocks();
+
+      const q = User.createManyFrom(
+        User.select({
+          Name: 'Name',
+          UserKey: 'UserKey',
+          Password: 'Password',
+        }).take(),
+        [
+          { Age: 42, Picture: 'Picture' },
+          { Age: 43, Picture: 'Picture' },
+        ],
+      ).select('*', 'Password');
+
+      const res = await q;
+      expect(res).toMatchObject([
+        { ...hookSetCreateValues, Age: 42 },
+        { ...hookSetCreateValues, Age: 43 },
+      ]);
+
+      // A later run must still apply this run's hook `set` values.
+      const later = await q;
+      expect(later).toMatchObject([
+        { ...hookSetCreateValues, Age: 42 },
+        { ...hookSetCreateValues, Age: 43 },
+      ]);
+    });
+
+    it('should work for insertManyFrom when the source selects several columns in one object', async () => {
+      await User.insert(UserData);
+      jest.clearAllMocks();
+
+      const count = await User.insertManyFrom(
+        User.select({
+          Name: 'Name',
+          UserKey: 'UserKey',
+          Password: 'Password',
+        }).take(),
+        [
+          { Age: 42, Picture: 'Picture' },
+          { Age: 43, Picture: 'Picture' },
+        ],
+      );
+
+      expect(count).toBe(2);
+      expect(
+        await User.select('Name', 'UserKey', 'Password', 'Age', 'Picture')
+          .where({ Age: { in: [42, 43] } })
+          .order('Age'),
+      ).toMatchObject([
+        { ...hookSetCreateValues, Age: 42 },
+        { ...hookSetCreateValues, Age: 43 },
+      ]);
+    });
+
+    it('should work for createManyFrom when the source mixes a string and an object select', async () => {
+      await User.insert(UserData);
+      jest.clearAllMocks();
+
+      const res = await User.createManyFrom(
+        User.select('Name', {
+          UserKey: 'UserKey',
+          Password: 'Password',
+        }).take(),
+        [
+          { Age: 42, Picture: 'Picture' },
+          { Age: 43, Picture: 'Picture' },
+        ],
+      ).select('*', 'Password');
+
+      expect(res).toMatchObject([
+        { ...hookSetCreateValues, Age: 42 },
+        { ...hookSetCreateValues, Age: 43 },
+      ]);
+    });
+
+    it('should list only non-source columns in VALUES alias when createManyFrom runs with hooks', async () => {
+      await User.insert(UserData);
+      jest.clearAllMocks();
+
+      const adapter =
+        db.user.internal.asyncStorage.getStore()?.transactionAdapter ||
+        User.adapterNotInTransaction;
+      const query = jest.spyOn(adapter, 'query');
+      let insertSql: string | undefined;
+      try {
+        await User.createManyFrom(
+          User.select({
+            Name: 'Name',
+            UserKey: 'UserKey',
+            Password: 'Password',
+          }).take(),
+          [
+            { Age: 42, Picture: 'Picture' },
+            { Age: 43, Picture: 'Picture' },
+          ],
+        );
+        insertSql = query.mock.calls
+          .map(([sql]) => sql)
+          .find((sql) => sql.includes('INSERT INTO'));
+      } finally {
+        query.mockRestore();
+      }
+
+      expect(insertSql).toContain('v("age", "password", "picture")');
+    });
+
+    it('should work when a hook overrides one key of a 3-key object select and beforeSave sets a value', async () => {
+      await User.insert(UserData);
+      jest.clearAllMocks();
+
+      const res = await User.beforeCreate(({ set }) => {
+        set({ Password: 'password from extra beforeCreate' });
+      })
+        .beforeSave(({ set }) => {
+          set({ Picture: 'picture from extra beforeSave' });
+        })
+        .createManyFrom(
+          User.select({
+            Name: 'Name',
+            UserKey: 'UserKey',
+            Password: 'Password',
+          }).take(),
+          [
+            { Age: 42, Picture: 'Picture' },
+            { Age: 43, Picture: 'Picture' },
+          ],
+        )
+        .select('*', 'Password');
+
+      expect(res).toMatchObject([
+        {
+          Name: UserData.Name,
+          UserKey: UserData.UserKey,
+          Password: 'password from extra beforeCreate',
+          Picture: 'picture from extra beforeSave',
+          Age: 42,
+        },
+        {
+          Name: UserData.Name,
+          UserKey: UserData.UserKey,
+          Password: 'password from extra beforeCreate',
+          Picture: 'picture from extra beforeSave',
+          Age: 43,
+        },
+      ]);
+    });
+
     it.each(['createForEachFrom', 'insertForEachFrom'] as const)(
       'should work for %s',
       async (method) => {

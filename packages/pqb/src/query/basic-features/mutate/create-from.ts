@@ -26,6 +26,7 @@ import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-
 import { MaybeArray, RecordUnknown } from '../../../utils';
 import { _clone } from '../clone/clone';
 import { throwIfReadOnly } from '../../query.utils';
+import { collectFromSelectColumns } from './from-select-columns';
 
 export type CreateFromMethodNames =
   | 'createOneFrom'
@@ -144,17 +145,7 @@ export const getFromSelectColumns = (
     );
   }
 
-  const queryColumns = new Set<string>();
-  from.q.select?.forEach((item) => {
-    if (typeof item === 'string') {
-      const index = item.indexOf('.');
-      queryColumns.add(index === -1 ? item : item.slice(index + 1));
-    } else if (item && 'selectAs' in item) {
-      for (const column in item.selectAs) {
-        queryColumns.add(column);
-      }
-    }
-  });
+  const queryColumns = collectFromSelectColumns(from.q.select);
 
   const allColumns = new Set<string>(queryColumns);
   const queryColumnsCount = queryColumns.size;

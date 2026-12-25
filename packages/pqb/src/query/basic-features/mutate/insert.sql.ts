@@ -48,6 +48,7 @@ import {
   handleInsertAndUpdateSelectRelationsSqlState,
 } from '../../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
 import { ColumnsShape } from '../../../columns';
+import { collectFromSelectColumns } from './from-select-columns';
 
 export type OnConflictTarget =
   | string
@@ -556,7 +557,9 @@ const processHookSet = (
       }
     });
 
-    const queryColumnsCount = insertFrom.q.select?.length;
+    const queryColumnsCount = collectFromSelectColumns(
+      insertFrom.q.select,
+    ).size;
 
     if (addHookSetColumns) {
       for (const key of addHookSetColumns) {

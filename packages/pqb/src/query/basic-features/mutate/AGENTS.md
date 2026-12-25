@@ -25,6 +25,18 @@ records. `delete` with a `join` skips it only when the join renders conditions.
 The check runs while building the SQL, so test a rejected mutation with
 `toSQL()`.
 
+## Create-from source column count
+
+`queryColumnsCount` for `INSERT ... SELECT` is the number of output columns of
+the source query, including every key of a `select` object. After a `before`
+hook filters that select, count the remaining columns the same way. Using
+`select.length` treats one object of several columns as one column, so
+`VALUES (...) v(...)` lists source columns and PostgreSQL rejects the insert.
+
+Cover this with a `createManyFrom` / `insertManyFrom` whose source selects
+several columns in one object, executed against Postgres: `toSQL()` does not
+run `before` hooks. Assert that `v(...)` lists only the non-source columns.
+
 ## Nested mutations with an empty SET
 
 Test relation-only updates with a parent without automatic `updatedAt`,
