@@ -19,7 +19,7 @@ import {
   useTestDatabase,
 } from 'test-utils';
 import { isQueryNone } from '../../extra-features/none/none';
-import { quoteTableWithSchemaAndAlias } from '../../sql/sql';
+import { getSqlText, quoteTableWithSchemaAndAlias } from '../../sql/sql';
 
 const Message = db.message.includeDeleted();
 
@@ -775,6 +775,43 @@ describe('joinData', () => {
         WHERE "data"."f" >= $5
       `,
       [1, now, 2, null, 1],
+    );
+  });
+
+  it('should join enum and array values (#950)', async () => {
+    await testDb.query`CREATE TYPE join_mood AS ENUM ('happy', 'sad')`;
+    await db.user.insert(UserData);
+
+    const q = db.user
+      .joinData(
+        'data',
+        (t) => ({
+          id: t.integer(),
+          mood: t.enum('join_mood', ['happy', 'sad']).nullable(),
+          tags: t.array(t.varchar(3)),
+        }),
+        [
+          { id: 1, tags: ['long', 'b'] },
+          { id: 2, mood: 'sad', tags: [] },
+        ],
+      )
+      .order('data.id')
+      .select('data.mood', 'data.tags');
+
+    const result = await q;
+
+    assertType<
+      typeof result,
+      { mood: 'happy' | 'sad' | null; tags: string[] }[]
+    >();
+
+    expect(result).toEqual([
+      { mood: null, tags: ['long', 'b'] },
+      { mood: 'sad', tags: [] },
+    ]);
+
+    expect(getSqlText(q.toSQL())).toContain(
+      '(VALUES ($1::int4, $2::"join_mood", $3::varchar[]), ',
     );
   });
 });

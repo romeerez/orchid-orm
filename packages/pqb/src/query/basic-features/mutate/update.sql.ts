@@ -43,6 +43,7 @@ import {
   handleInsertAndUpdateSelectRelationsSqlState,
 } from '../../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
 import { ColumnsShape } from 'pqb/index';
+import { getColumnCastType } from '../../../columns/column.utils';
 
 export const pushUpdateSql = (
   ctx: ToSQLCtx,
@@ -468,7 +469,7 @@ const makeUpdateManyValuesSql = (
       // and collect the alias column names once.
       if (i === 0) {
         keysSet.add(key);
-        cells[cells.length - 1] += `::${column.dataType}`;
+        cells[cells.length - 1] += `::${getColumnCastType(column)}`;
         quotedColumnNames.push(`"${columnName}"`);
 
         if (!usedSetKeys.has(key)) {
