@@ -1999,6 +1999,18 @@ describe('hooks', () => {
       });
     });
 
+    it('should return only the selected columns when `where` uses a table with an `after` hook', async () => {
+      const Id = await User.get('Id').create(UserData);
+      const user = db.user.afterUpdate(['Id'], noop);
+
+      const res = await User.find(Id)
+        .select('Id')
+        .where({ Id: { in: user.pluck('Id') } })
+        .delete();
+
+      expect(res).toEqual({ Id });
+    });
+
     describe('cte', () => {
       it('should delete a record', async () => {
         const Id = await User.get('Id').create(UserData);

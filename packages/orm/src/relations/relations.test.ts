@@ -693,6 +693,88 @@ describe('relations', () => {
     });
   });
 
+  describe('columns of a query that has sub-queries (#1109)', () => {
+    const { defineTable } = createTableFactory({ schema: 'schema' });
+
+    const UserTable = defineTable('user', (t) => ({
+      Id: t.name('id').identity().primaryKey(),
+      Name: t.name('name').text(),
+    })).relations((user) => ({
+      profile: user('Id').hasOne(() => ProfileTable('UserId')),
+    }));
+
+    const ProfileTable = defineTable('profile', (t) => ({
+      Id: t.name('id').identity().primaryKey(),
+      UserId: t.name('user_id').integer().nullable(),
+      Bio: t.name('bio').text().nullable(),
+    })).computed((q) => ({
+      IdAndBio: q.computeAtRuntime(
+        ['Id', 'Bio'],
+        (profile) => `${profile.Id} ${profile.Bio}`,
+      ),
+    }));
+
+    const local = orchidORMWithAdapter(
+      { db: db.$qb },
+      { user: UserTable, profile: ProfileTable },
+    );
+
+    let userId: number;
+    let profileId: number;
+    beforeEach(async () => {
+      userId = await db.user.get('Id').create(UserData);
+      profileId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId: userId, Bio: 'bio' });
+    });
+
+    it('should keep a selected column when a computed column of a relation depends on a column with the same name', async () => {
+      const users = await local.user
+        .where({ Id: userId })
+        .select('Id', 'Name', {
+          profile: (q) => q.profile.select('IdAndBio'),
+        });
+
+      expect(users).toEqual([
+        {
+          Id: userId,
+          Name: UserData.Name,
+          profile: { IdAndBio: `${profileId} bio` },
+        },
+      ]);
+    });
+
+    it('should return only the selected columns of an update when `where` uses a table with an `after` hook', async () => {
+      const profile = local.profile.afterUpdate(['Id'], () => {});
+
+      const user = await local.user
+        .find(userId)
+        .select('Name')
+        .where({ Id: { in: profile.pluck('UserId') } })
+        .update({ profile: { update: { Bio: 'new' } } });
+
+      expect(user).toEqual({ Name: UserData.Name });
+    });
+
+    it('should return only the selected columns of an update that selects a value of a relation', async () => {
+      const user = await local.user
+        .find(userId)
+        .select('Name', { bio: (q) => q.profile.get('Bio') })
+        .update({ profile: { update: { Bio: 'new' } } });
+
+      expect(user).toEqual({ Name: UserData.Name, bio: 'new' });
+    });
+
+    it('should update a relation and select its value under the name of the primary key', async () => {
+      const user = await local.user
+        .find(userId)
+        .select('Name', { Id: (q) => q.profile.get('Bio') })
+        .update({ profile: { update: { Bio: 'new' } } });
+
+      expect(user).toEqual({ Name: UserData.Name, Id: 'new' });
+    });
+  });
+
   it('should be able to update json on a table without relations (#311)', () => {
     const UserTable = defineTable('user', (t) => ({
       id: t.identity().primaryKey(),
