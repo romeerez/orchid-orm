@@ -20,7 +20,7 @@ Functions may return a `Promise`, and all before hook promises will be awaited w
 
 The argument passed to a function is a query object that is going to be executed.
 
-`beforeQuery` runs after other `before*` hooks.
+`beforeQuery` is called before `beforeCreate`, `beforeUpdate`, or `beforeDelete` for the same query.
 
 [orCreate](/guide/create.html#orcreate) executes two queries: the first to find a record, and the second to find and create if not found.
 If the record is created by another process in between the two queries, `beforeCreate` hook will be triggerred, but no new data will be created.
@@ -162,7 +162,7 @@ For such side effects use [after-commit hooks](#after-commit-hooks).
 
 The `afterQuery` hook is running after _any_ query, even when we're only selecting `count`, so it cannot select specific columns and doesn't have predictable data.
 
-If the query has both `afterQuery` and `afterCreate`, `afterCreate` will run last.
+`afterCreate` is called before `afterQuery` for the same query. If both hooks return promises, either promise can resolve first.
 
 ```ts
 export const SomeTable = defineTable('someTable', (t) => ({
