@@ -23,11 +23,14 @@ import {
   RecordUnknown,
   RelationConfigBase,
   RelationJoinQuery,
-  prepareSubQueryForSql,
   QueryHasWhere,
   internalSchemaConfig,
 } from 'pqb/internal';
-import { addAutoForeignKey, joinHasRelation } from '../common/utils';
+import {
+  addAutoForeignKey,
+  joinHasRelation,
+  prepareInsertFromParent,
+} from '../common/utils';
 import { hasManyUpdate } from './has-many.update';
 import { makeHasManyThroughMethod } from './has-many.through';
 import { RelationRefsOptions, RelationThroughOptions } from '../common/options';
@@ -283,7 +286,10 @@ export const makeHasManyMethod = (
         const baseQuery = (query as Query).clone();
         baseQuery.q.select = fromQuerySelect;
         const q = (relationQuery as unknown as PickQueryQ).q;
-        q.insertFrom = prepareSubQueryForSql(q as never, baseQuery);
+        q.insertFrom = prepareInsertFromParent(
+          relationQuery as Query,
+          baseQuery,
+        );
         q.values = [];
       };
     },

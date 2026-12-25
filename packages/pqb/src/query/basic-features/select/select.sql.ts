@@ -24,6 +24,7 @@ import {
   isObjectEmpty,
   RecordString,
   RecordUnknown,
+  quoteIdentifier,
 } from '../../../utils';
 import { ColumnsParsers } from '../../query-columns/query-column-parsers';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
@@ -292,7 +293,7 @@ export const selectToSqlList = (
     for (const column of hookSelect.keys()) {
       const item = hookSelect.get(column) as HookSelectValue;
       const { select } = item;
-      let sql;
+      let selectQuotedAs;
       let quotedTable;
       let columnName;
       let col;
@@ -306,65 +307,64 @@ export const selectToSqlList = (
           col = table.q.joinedShapes?.[tableName]?.[columnName] as
             | Column
             | undefined;
-          sql = columnToSql(
-            ctx,
-            table.q,
-            table.shape,
-            select,
-            undefined,
-            true,
-            undefined,
-            undefined,
-            undefined,
-            true,
-          );
         } else {
-          quotedTable = quotedAs;
+          selectQuotedAs = quotedTable = quotedAs;
           columnName = select;
           col = table.shape[select] as Column | undefined;
-          sql = columnToSql(
-            ctx,
-            table.q,
-            table.shape,
-            select,
-            quotedAs,
-            true,
-            undefined,
-            undefined,
-            undefined,
-            true,
-          );
         }
       } else {
         columnName = column;
-        sql = select.sql;
       }
 
-      let name = columnName;
-      if (selected?.[columnName]) {
-        if (selected?.[columnName] === quotedTable) {
-          if (!isSubSql) {
-            hookSelect.delete(column);
-          }
-          item.onAs?.forEach((fn) => fn(columnName));
-          continue;
+      const selectedTable = selected?.[columnName];
+      if (selectedTable && selectedTable === quotedTable) {
+        if (!isSubSql) {
+          hookSelect.delete(column);
         }
+        item.onAs?.forEach((fn) => fn(columnName));
+        continue;
+      }
 
-        name = getFreeAlias(selected, column);
-
-        item.as = name;
-        item.temp = name;
-        sql += ` "${name}"`;
-        item.onAs?.forEach((fn) => fn(name));
-      } else if (selectedAs?.[columnName]) {
-        const as = selectedAs[columnName];
+      const as = !selectedTable && selectedAs?.[columnName];
+      if (as) {
         item.as = as;
         item.temp = columnName;
         item.onAs?.forEach((fn) => fn(as));
         continue;
+      }
+
+      // must go after the checks above: `selectSql` can add values to the query
+      let sql =
+        typeof select === 'string'
+          ? columnToSql(
+              ctx,
+              table.q,
+              table.shape,
+              select,
+              selectQuotedAs,
+              true,
+              undefined,
+              undefined,
+              undefined,
+              true,
+            )
+          : select.sql;
+
+      let name = columnName;
+      if (selectedTable) {
+        name = getFreeAlias(selected, column);
+
+        item.as = name;
+        item.temp = name;
+        sql += ` ${quoteIdentifier(name)}`;
+        item.onAs?.forEach((fn) => fn(name));
       } else {
-        if (col?.data.name || typeof select === 'object') {
-          sql += ` "${columnName}"`;
+        if (
+          col?.data.name ||
+          col?.data.selectSql ||
+          typeof select === 'object'
+        ) {
+          sql += ` ${quoteIdentifier(columnName)}`;
         }
         item.temp = columnName;
         item.onAs?.forEach((fn) => fn(column));

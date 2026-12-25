@@ -13,7 +13,7 @@ import { pushUpdateSql } from '../basic-features/mutate/update.sql';
 import { pushDeleteSql } from '../basic-features/mutate/delete.sql';
 import { _clone } from '../basic-features/clone/clone';
 import { _queryInsert } from '../basic-features/mutate/create';
-import { makeRowToJson, makeSql } from '../sql/sql';
+import { buildJsonObjectSql, makeRowToJson, makeSql } from '../sql/sql';
 import { MoreThanOneRowError } from '../errors';
 import { QueryInternal } from '../query-internal';
 import { RawSql } from '../expressions/raw-sql';
@@ -250,24 +250,23 @@ export const toSql: ToSql = (
         second.q.before = undefined;
         runAfterQuery = (queryResult, hookSets) => {
           if (queryResult.rowCount) {
-            second.q.upsertSecond = second.q.hookUpdateSet = undefined;
             if (queryResult.rowCount > 1) {
               throw new MoreThanOneRowError(
-                second,
+                table as Query,
                 `Only one row was expected to find, found ${queryResult.rowCount} rows.`,
               );
             }
             return;
           }
 
-          // `second` can be shared by runs of a prepared query,
-          // `then` reads the values synchronously
-          second.q.upsertSecondHookSets = hookSets;
-          return second
+          // clone, because runs of a prepared query share `second`
+          const run = _clone(second);
+          run.q.firstQueryHookSets = hookSets;
+          return run
             .then((result) => ({ result }))
             .finally(() => {
-              // `second` can be run again later
-              second.q.upsertSecond = second.q.hookUpdateSet = undefined;
+              // hooks get `run` and can run it again later, as a whole upsert
+              run.q.upsertSecond = run.q.hookUpdateSet = undefined;
             });
         };
 
@@ -425,7 +424,7 @@ export const toSql: ToSql = (
 
         result.text += ` UNION ALL SELECT ${'NULL, '.repeat(
           ctx.selectedCount || 0,
-        )}json_build_object(${keyValues.join(', ')})`;
+        )}${buildJsonObjectSql(keyValues)}`;
       }
     }
   }

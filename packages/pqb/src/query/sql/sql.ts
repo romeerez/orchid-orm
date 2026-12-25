@@ -20,7 +20,8 @@ import { QuerySchema } from '../basic-features/schema/schema';
 import { HookSet } from '../extra-features/hooks/hook-sets';
 import { getQuerySchema } from '../basic-features/storage/storage';
 import { MutativeQueriesSelectRelationsSqlProp } from '../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
-import { type RecordUnknown } from '../../utils';
+import { quoteIdentifier, type RecordUnknown } from '../../utils';
+import { escapeString } from '../../quote';
 import { type Query } from '../query';
 
 export interface SqlCommonOptions
@@ -133,25 +134,51 @@ export const quoteFromWithSchema = (
   return s ? `"${s}"."${table}"` : `"${table}"`;
 };
 
+// PostgreSQL functions accept up to 100 arguments
+const maxJsonPairs = 50;
+
+/**
+ * SQL of a JSON object with the given `'key', value` pairs.
+ */
+export const buildJsonObjectSql = (pairs: string[]): string => {
+  if (pairs.length <= maxJsonPairs) {
+    return `json_build_object(${pairs.join(', ')})`;
+  }
+
+  const objects: string[] = [];
+  for (let i = 0; i < pairs.length; i += maxJsonPairs) {
+    objects.push(
+      `SELECT * FROM json_each(${buildJsonObjectSql(
+        pairs.slice(i, i + maxJsonPairs),
+      )})`,
+    );
+  }
+  return `(SELECT json_object_agg(key, value) FROM (${objects.join(
+    ' UNION ALL ',
+  )}) t)`;
+};
+
 export const makeRowToJson = (
   ctx: ToSQLCtx,
   table: string,
   shape: Column.Shape.Data,
   isTableShape: boolean,
-  includingExplicitSelect?: boolean,
+  // the values are already selected, with `selectSql` applied
+  isSelected?: boolean,
 ): string => {
   let isSimple = true;
   const list: string[] = [];
 
   for (const key in shape) {
     const column = shape[key];
-    if (!includingExplicitSelect && column.data.explicitSelect) {
+    if (!isSelected && column.data.explicitSelect) {
       // Table rows contain columns excluded from the default selection.
       if (isTableShape) isSimple = false;
       continue;
     }
 
-    const selectSql = !column.data.computed ? column.data.selectSql : undefined;
+    const selectSql =
+      !isSelected && !column.data.computed ? column.data.selectSql : undefined;
     const outputColumn = getSelectedColumnData(column);
     if (
       (isTableShape && column.data.name) ||
@@ -163,10 +190,12 @@ export const makeRowToJson = (
 
     const value = selectSql
       ? selectSql.toSQL(ctx, `"${table}"`)
-      : `"${table}"."${(isTableShape && column.data.name) || key}"`;
+      : `"${table}".${quoteIdentifier(
+          (isTableShape && column.data.name) || key,
+        )}`;
 
     list.push(
-      `'${key}', ${value}${
+      `${escapeString(key)}, ${value}${
         outputColumn.data.jsonCast ? `::${outputColumn.data.jsonCast}` : ''
       }`,
     );
@@ -174,9 +203,9 @@ export const makeRowToJson = (
 
   return isSimple
     ? `row_to_json("${table}".*)`
-    : `CASE WHEN to_jsonb("${table}") IS NULL THEN NULL ELSE json_build_object(` +
-        list.join(', ') +
-        ') END';
+    : `CASE WHEN to_jsonb("${table}") IS NULL THEN NULL ELSE ` +
+        buildJsonObjectSql(list) +
+        ' END';
 };
 
 export const getSelectedColumnData = (

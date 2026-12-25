@@ -28,6 +28,21 @@ describe('column identifiers', () => {
     );
   });
 
+  it('escapes an alias that an `after` hook adds next to a selected column with the same name', () => {
+    expectSql(
+      table
+        .afterDelete(['quoted"key'], () => {})
+        .find(1)
+        .delete()
+        .select({ 'quoted"key': 'mapped' })
+        .toSQL(),
+      `DELETE FROM "schema"."probe" WHERE "probe"."id" = $1
+       RETURNING "probe"."quoted""name" "quoted""key",
+       "probe"."quoted""key" "quoted""key2"`,
+      [1],
+    );
+  });
+
   it('escapes column names in conditions', () => {
     expectSql(
       table.select('id').where({ 'quoted"key': 'value' }).toSQL(),

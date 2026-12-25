@@ -12,7 +12,6 @@ import {
   EmptyObject,
   getPrimaryKeys,
   PickQueryQ,
-  prepareSubQueryForSql,
   QueryHasWhere,
   RecordString,
   RecordUnknown,
@@ -32,7 +31,11 @@ import {
   RelationConfigSelf,
   RelationToOneDataForCreate,
 } from '../relations';
-import { addAutoForeignKey, joinHasRelation } from '../common/utils';
+import {
+  addAutoForeignKey,
+  joinHasRelation,
+  prepareInsertFromParent,
+} from '../common/utils';
 import { RelationRefsOptions, RelationThroughOptions } from '../common/options';
 import { joinQueryChainHOF } from '../common/joinQueryChain';
 import {
@@ -304,7 +307,10 @@ export const makeHasOneMethod = (
         const baseQuery = (query as Query).clone();
         baseQuery.q.select = fromQuerySelect;
         const q = (relationQuery as unknown as PickQueryQ).q;
-        q.insertFrom = prepareSubQueryForSql(q as never, baseQuery);
+        q.insertFrom = prepareInsertFromParent(
+          relationQuery as Query,
+          baseQuery,
+        );
         q.values = [];
       };
     },

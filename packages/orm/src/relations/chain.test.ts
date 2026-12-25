@@ -1512,6 +1512,25 @@ describe('relations chain', () => {
           },
         ]);
       });
+
+      it('should apply hook values to every record created with createMany', async () => {
+        const user = await db.user.create(UserData);
+
+        const res = await db.user
+          .find(user.Id)
+          .chain('posts')
+          .beforeCreate(({ set }) => {
+            set({ Body: 'from hook' });
+          })
+          .createMany([PostData, PostData]);
+
+        const post = {
+          UserId: user.Id,
+          Title: user.UserKey,
+          Body: 'from hook',
+        };
+        expect(res).toMatchObject([post, post]);
+      });
     });
 
     it('should have chained delete', () => {

@@ -30,6 +30,7 @@ import {
   emptyArray,
   pushOrNewArray,
   RecordUnknown,
+  stripTableName,
   toArray,
 } from '../../../utils';
 import { OrchidOrmInternalError } from '../../errors';
@@ -494,13 +495,16 @@ const processHookSet = (
       insertFrom = _clone(insertFrom) as unknown as SubQueryForSql;
       const select: SelectItem[] = [];
       for (const s of originalSelect) {
-        if (typeof s === 'string' && !hookSet[s]) {
-          select.push(s);
-          newColumns.add(s);
+        if (typeof s === 'string') {
+          const key = stripTableName(s);
+          if (!(key in hookSet)) {
+            select.push(s);
+            newColumns.add(key);
+          }
         } else if (typeof s === 'object' && 'selectAs' in s) {
           const filtered: SelectAsValue = {};
           for (const key in s.selectAs) {
-            if (!hookSet[key]) {
+            if (!(key in hookSet)) {
               filtered[key] = s.selectAs[key];
               newColumns.add(key);
             }
@@ -510,6 +514,8 @@ const processHookSet = (
       }
       insertFrom.q.select = select;
     }
+    // a single `selectAs` item can select several columns
+    const queryColumnsCount = newColumns.size;
 
     if (values.length) {
       const newValues: unknown[][] = [];
@@ -520,7 +526,7 @@ const processHookSet = (
         const row: unknown[] = [];
         newValues[i] = row;
         valuesColumns.forEach((c, i) => {
-          if (!hookSet[c] && !newColumns.has(c)) {
+          if (!(c in hookSet) && !newColumns.has(c)) {
             valuesColumnsSet.add(c);
             row.push(originalRow[i]);
           }
@@ -555,8 +561,6 @@ const processHookSet = (
         }
       }
     });
-
-    const queryColumnsCount = insertFrom.q.select?.length;
 
     if (addHookSetColumns) {
       for (const key of addHookSetColumns) {

@@ -20,6 +20,7 @@ import {
   RelationConfigBase,
   PickQuerySelectableRelations,
   UpdateSelf,
+  prepareSubQueryForSql,
 } from 'pqb/internal';
 import { Query } from 'pqb';
 import { HasOneNestedInsert } from '../has-one/has-one';
@@ -298,6 +299,18 @@ export const hasRelationHandleCreate = (
     );
   });
 };
+
+/**
+ * Prepares the parent query that supplies foreign key values for a related insert.
+ */
+export const prepareInsertFromParent = (
+  relationQuery: Query,
+  parentQuery: Query,
+): ReturnType<typeof prepareSubQueryForSql> =>
+  // in a `select` callback, the parent is the outer query, which runs its hooks itself
+  parentQuery.q.subQuery === 1
+    ? (parentQuery as never)
+    : prepareSubQueryForSql(relationQuery, parentQuery);
 
 export function joinHasThrough(
   q: Query,

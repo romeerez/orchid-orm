@@ -4,6 +4,7 @@ import {
   MutativeQueriesSelectRelationsSqlState,
   MutativeQueriesSelectRelationsValue,
 } from './mutative-queries-select-relations.sql';
+import { _clone } from '../../basic-features/clone/clone';
 import { requirePrimaryKeys } from '../../query-columns/primary-keys';
 import { _unscope } from '../../extra-features/scope/scope';
 import { getFreeAlias, RecordString, RecordUnknown } from '../../../utils';
@@ -11,7 +12,10 @@ import {
   SelectAsValue,
   SelectItem,
 } from '../../basic-features/select/select.sql';
+import { HookSet } from '../../extra-features/hooks/hook-sets';
+import { isSubQueryBeforeHook } from '../sub-query/sub-query-for-sql';
 import { maybeWrappedThen, ThenSavepointState } from '../../then/then';
+import { pushQueryValueImmutable } from '../../query-data';
 import { setParserToQuery } from '../../query-columns/query-column-parsers';
 
 export const checkIfNeedResultAllForMutativeQueriesSelectRelations = (
@@ -31,6 +35,7 @@ export const loadMutativeQueriesSelectRelations = (
   result: unknown,
   savepointState?: ThenSavepointState,
   renames?: RecordString,
+  hookSets?: HookSet[],
 ): Promise<void> | undefined =>
   sql.mutativeQueriesSelectRelationsState?.value
     ? loadRelations(
@@ -38,6 +43,7 @@ export const loadMutativeQueriesSelectRelations = (
         result,
         savepointState,
         renames,
+        hookSets,
       )
     : undefined;
 
@@ -46,6 +52,7 @@ export const loadRelations = async (
   result: unknown,
   savepointState?: ThenSavepointState,
   renames?: RecordString,
+  hookSets?: HookSet[],
 ): Promise<void> => {
   const q = state.query as Query;
 
@@ -53,8 +60,8 @@ export const loadRelations = async (
     q,
     'Cannot select a relation of a table that has no primary keys',
   );
-  const selectQuery = _unscope(q, 'nonDeleted');
-  // after cloning the mutating query:
+  // clone the mutating query, because it can run again
+  const selectQuery = _unscope(_clone(q), 'nonDeleted');
   // type = undefined makes it a select query
   selectQuery.q.type = undefined;
   // returnType = undefined: need to select full objects for this relations loading logic to work,
@@ -63,6 +70,11 @@ export const loadRelations = async (
   // the original query can contain mutative withs, need to strip them all for selecting
   selectQuery.q.with = undefined;
   selectQuery.q.appendQueries = undefined;
+  // reuse the values from hooks of sub-queries, because the hooks already ran
+  selectQuery.q.before = selectQuery.q.before?.filter(
+    (hook) => !isSubQueryBeforeHook(hook),
+  );
+  selectQuery.q.firstQueryHookSets = hookSets;
   selectQuery.q.valuesJoinedAs = undefined;
   // hook select renames would swap a relation loaded under a primary key name with that key
   selectQuery.q.hookSelect = undefined;
@@ -73,7 +85,7 @@ export const loadRelations = async (
       in: (result as RecordUnknown[]).map((row) => row[pkey]),
     };
   }
-  (selectQuery.q.and ??= []).push(matchSourceTableIds);
+  pushQueryValueImmutable(selectQuery, 'and', matchSourceTableIds);
 
   const relationsSelect = state.value as Record<string, Query>;
 

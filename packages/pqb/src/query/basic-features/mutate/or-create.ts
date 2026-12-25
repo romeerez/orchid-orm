@@ -45,7 +45,17 @@ export function _orCreate<T extends PickQueryHasSelectResultReturnType>(
     if (mergeData) {
       data = { ...mergeData, ...(data as RecordUnknown) };
     }
+
+    const { before, beforeSet } = q;
+    // collect hooks from the create data separately,
+    // so they don't run if the first query finds the record
+    if (!q.upsertSecond) q.before = q.beforeSet = undefined;
     _queryInsert(query as never, data as never);
+    if (!q.upsertSecond) {
+      q.upsertCreateBefore = q.before;
+      q.before = before;
+      q.beforeSet = beforeSet;
+    }
   }
 
   q.type = 'upsert';

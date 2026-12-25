@@ -4,6 +4,7 @@ import {
   expectSql,
   ProfileData,
   sql,
+  testDb,
   testOrchidORMWithAdapter,
   useTestDatabase,
   UserData,
@@ -380,6 +381,64 @@ describe('hooks', () => {
         withoutQueryArg[0][0].updatedAt.getTime(),
       );
     });
+
+    it('should pass columns with `selectSql` to hooks and return only the selected columns', async () => {
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          name: t
+            .text()
+            .selectSql((column) =>
+              sql`reverse(${column})`.type((t) => t.text()),
+            )
+            .parse((name) => `parsed ${name}`),
+          password: t.text(),
+          age: t.integer().nullable(),
+        }),
+        undefined,
+        { schema: () => 'schema' },
+      );
+      const fn = jest.fn();
+      const create = () =>
+        table
+          .afterCreate(['name'], (data) => fn(data))
+          .select('age')
+          .create({ name: 'abc', password: 'password', age: 1 });
+      const hookCall = [[{ age: 1, name: 'parsed cba' }]];
+
+      expect(await create()).toEqual({ age: 1 });
+      expect(fn.mock.calls).toEqual([hookCall]);
+
+      await db.user.where({ Age: () => create().get('age') });
+      expect(fn.mock.calls).toEqual([hookCall, hookCall]);
+    });
+
+    it('should share a selected column with hooks when its `selectSql` has a parameter', async () => {
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          name: t
+            .text()
+            .selectSql((column) =>
+              sql`${column} || ${'!'}`.type((t) => t.text()),
+            ),
+          password: t.text(),
+        }),
+        undefined,
+        { schema: () => 'schema' },
+      );
+      const fn = jest.fn();
+
+      const res = await table
+        .afterCreate(['name'], (data) => fn(data))
+        .select('name')
+        .create({ name: 'name', password: 'password' });
+
+      expect(res).toEqual({ name: 'name!' });
+      expect(fn.mock.calls).toEqual([[[{ name: 'name!' }]]]);
+    });
   });
 
   describe('set values in before hooks', () => {
@@ -435,6 +494,65 @@ describe('hooks', () => {
 
       expect(res.password).toBe('from hook');
       expect(cols).toEqual(['name']);
+    });
+
+    it('should replace selected and given values with falsy values when creating from a query', async () => {
+      const id = await db.user.get('Id').insert(UserData);
+
+      const user = await db.user
+        .beforeCreate(({ set }) => {
+          set({ Name: '', Age: 0 });
+        })
+        .createOneFrom(db.user.find(id).select('Name', 'UserKey', 'Password'), {
+          Age: 1,
+        });
+      expect(user).toMatchObject({ Name: '', Age: 0 });
+
+      const profile = await db.profile
+        .beforeCreate(({ set }) => {
+          set({ Bio: '' });
+        })
+        .createOneFrom(db.user.find(id).select({ Bio: 'Name' }), {
+          ProfileKey: 'key',
+        });
+      expect(profile).toMatchObject({ Bio: '' });
+    });
+
+    it('should set values when creating from a column of a joined table', async () => {
+      const UserId = await db.user.get('Id').insert(UserData);
+      const Id = await db.profile.get('Id').insert({ Bio: 'bio', UserId });
+
+      const profile = await db.profile
+        .beforeCreate(({ set }) => {
+          set({ ProfileKey: 'from hook' });
+        })
+        .createOneFrom(
+          db.user
+            .find(UserId)
+            .join(db.profile.find(Id), 'UserId', 'User.Id')
+            .select('Profile.Bio'),
+          {},
+        );
+
+      expect(profile).toMatchObject({ Bio: 'bio', ProfileKey: 'from hook' });
+    });
+
+    it('should set values when `queryRelated` creates a record for a column value', async () => {
+      const user = await db.user.create(UserData);
+
+      await db.user.create({
+        ...UserData,
+        Name: () =>
+          db.user
+            .queryRelated('posts', user)
+            .beforeCreate(({ set }) => {
+              set({ Body: 'from hook' });
+            })
+            .create({ Title: 'title', Body: 'body' })
+            .get('Title'),
+      });
+
+      expect(await db.post.pluck('Body')).toEqual(['from hook']);
     });
 
     it('should let the last `set` call win when hooks are async', async () => {
@@ -537,6 +655,37 @@ describe('hooks', () => {
           'two',
         ]);
       });
+
+      it('should set values of each run in a sub-query of a selected relation', async () => {
+        const UserId = await db.user.get('Id').create(UserData);
+        const keys = ['one', 'two'];
+        const Id = await db.profile
+          .get('Id')
+          .create({ ...ProfileData, UserId });
+        const q = db.profile
+          .find(Id)
+          .update({ Bio: 'updated' })
+          .select({
+            user: (q) =>
+              q.user.where({
+                Name: () =>
+                  db.task
+                    .beforeCreate(({ set }) => {
+                      set({ TaskKey: keys.shift() });
+                    })
+                    .get('Title')
+                    .create({ Title: UserData.Name }),
+              }),
+          });
+
+        await q;
+        await q;
+
+        expect(await db.task.order('Id').pluck('TaskKey')).toEqual([
+          'one',
+          'two',
+        ]);
+      });
     });
   });
 
@@ -564,6 +713,69 @@ describe('hooks', () => {
       await User;
 
       assert.queryHooksBeingCalled({ data: [] });
+    });
+
+    it('should load `hasMany` and `hasOne` relations when the query has a `before` hook', async () => {
+      const beforeCreate = jest.fn();
+
+      const user = await db.user
+        .beforeCreate(() => beforeCreate())
+        .create({
+          ...UserData,
+          posts: { create: [{ Title: UserData.UserKey, Body: 'body' }] },
+          profile: { create: { Bio: 'bio', ProfileKey: UserData.UserKey } },
+        })
+        .select({
+          posts: (q) => q.posts.select('Body'),
+          profile: (q) => q.profile.select('Bio'),
+        });
+
+      expect(user).toEqual({
+        posts: [{ Body: 'body' }],
+        profile: { Bio: 'bio' },
+      });
+      expect(beforeCreate).toHaveBeenCalledTimes(1);
+    });
+
+    it('should call `before` hooks of a sub-query once when the query selects a relation', async () => {
+      const beforeQuery = jest.fn();
+      const beforeCreate = jest.fn();
+
+      const profile = await db.profile
+        .beforeQuery(() => beforeQuery())
+        .create({
+          ProfileKey: UserData.UserKey,
+          UserId: () =>
+            db.user
+              .beforeCreate(() => beforeCreate())
+              .get('Id')
+              .create(UserData),
+        })
+        .select({ user: (q) => q.user.select('Name') });
+
+      expect(profile).toEqual({ user: { Name: UserData.Name } });
+      expect(beforeCreate).toHaveBeenCalledTimes(1);
+      // once for the `INSERT`, and once for the `SELECT` that loads the relation
+      expect(beforeQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('should set values of a sub-query in a selected relation', async () => {
+      const UserId = await db.user.get('Id').create(UserData);
+
+      await db.profile.create({ ...ProfileData, UserId }).select({
+        user: (q) =>
+          q.user.where({
+            Name: () =>
+              db.task
+                .beforeCreate(({ set }) => {
+                  set({ TaskKey: 'from hook' });
+                })
+                .get('Title')
+                .create({ Title: UserData.Name }),
+          }),
+      });
+
+      expect(await db.task.pluck('TaskKey')).toEqual(['from hook']);
     });
   });
 
@@ -610,6 +822,57 @@ describe('hooks', () => {
         afterSaveCommit: [[...updated, ...created]],
         afterDeleteCommit: [deleted],
       });
+    });
+
+    it('should pass all 51 inserted records to the `after` hook', async () => {
+      const fn = jest.fn();
+      const query = db.user.afterCreate(['Id'], (data) => fn(data.length));
+
+      await db.user.insertMany(
+        Array.from({ length: 51 }, () => ({
+          ...UserData,
+          Name: () => query.get('Name').insert(UserData),
+        })),
+      );
+
+      expect(fn.mock.calls).toEqual([[51]]);
+    });
+
+    it('should pass more than 50 columns, including quoted names and a decimal, to the `after` hook', async () => {
+      const names = Array.from({ length: 51 }, (_, i) => `it's "${i}"`);
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          name: t.text(),
+          password: t.text(),
+          // is cast to text in JSON
+          balance: t.decimal().nullable(),
+          ...Object.fromEntries(
+            names.map((name) => [name, t.name('name').text().readOnly()]),
+          ),
+        }),
+        undefined,
+        { schema: () => 'schema' },
+      );
+      const fn = jest.fn();
+
+      await db.user.where({
+        Id: () =>
+          table
+            .afterCreate(['balance', ...names] as ['balance'], (data) =>
+              fn(data),
+            )
+            .get('id')
+            .insert({ name: 'name', password: 'password', balance: '1.10' }),
+      });
+
+      expect(fn.mock.calls[0][0]).toEqual([
+        {
+          balance: '1.10',
+          ...Object.fromEntries(names.map((name) => [name, 'name'])),
+        },
+      ]);
     });
 
     it('should set values from `before` hooks in the table of a deeply nested query', async () => {
@@ -1549,6 +1812,36 @@ describe('hooks', () => {
       });
     });
 
+    it('should create or update a record when a sub-query in `update` has an `after` hook', async () => {
+      const afterCreate = jest.fn();
+      const upsert = (id: number) =>
+        db.profile
+          .find(id)
+          .upsert({
+            update: {
+              Bio: 'updated',
+              UserId: () =>
+                db.user
+                  .afterCreate(['Id'], (data) => afterCreate(data))
+                  .get('Id')
+                  .create(UserData),
+            },
+            create: { Bio: 'created' },
+          })
+          .get('Id');
+
+      const Id = await upsert(0);
+      expect(await db.profile.pluck('Bio')).toEqual(['created']);
+
+      afterCreate.mockClear();
+      await upsert(Id);
+      const profile = await db.profile.find(Id).select('Bio', 'UserId');
+      expect(profile.Bio).toBe('updated');
+      expect(afterCreate.mock.calls).toMatchObject([
+        [[{ Id: profile.UserId }]],
+      ]);
+    });
+
     describe('cte', () => {
       it('should update existing record', async () => {
         const Id = await db.user.get('Id').create(UserData);
@@ -1621,6 +1914,25 @@ describe('hooks', () => {
       assert.orCreateCreateHooksBeingCalled({ data: [depData] });
     });
 
+    it('should call `before` hooks of a sub-query when the first query finds no record', async () => {
+      const beforeCreate = jest.fn();
+      const create = {
+        Bio: 'created',
+        UserId: () =>
+          db.user
+            .beforeCreate(() => beforeCreate())
+            .get('Id')
+            .create(UserData),
+      };
+
+      const Id = await db.profile.find(0).orCreate(create).get('Id');
+      expect(beforeCreate).toHaveBeenCalledTimes(1);
+
+      await db.profile.find(Id).orCreate(create);
+      await db.profile.find(Id).upsert({ update: { Bio: 'updated' }, create });
+      expect(beforeCreate).toHaveBeenCalledTimes(1);
+    });
+
     describe('cte', () => {
       it('should find existing record', async () => {
         const existing = await db.user.create(UserData);
@@ -1644,6 +1956,26 @@ describe('hooks', () => {
         expect(res).toMatchObject(hookSetCreateValues);
 
         assert.orCreateCreateCteHooksBeingCalled({ data: [depData] });
+      });
+
+      it('should set values of a sub-query in the create data', async () => {
+        const createProfile = db.profile
+          .find(0)
+          .orCreate({
+            ...ProfileData,
+            UserId: () =>
+              db.user
+                .beforeCreate(({ set }) => {
+                  set({ Name: 'from hook' });
+                })
+                .get('Id')
+                .create(UserData),
+          })
+          .select('Id');
+
+        await db.$qb.with('cte', createProfile).from('cte');
+
+        expect(await db.user.pluck('Name')).toEqual(['from hook']);
       });
     });
   });

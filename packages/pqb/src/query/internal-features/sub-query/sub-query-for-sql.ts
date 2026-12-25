@@ -1,3 +1,4 @@
+import { concatOptionalArrays } from '../../../utils';
 import { pushQueryArrayImmutable } from '../../query.utils';
 import {
   pushQueryValueImmutable,
@@ -40,7 +41,7 @@ interface SubQueryBeforeHook extends QueryBeforeHook {
   subQueryHook: QueryBeforeHook;
 }
 
-const isSubQueryBeforeHook = (
+export const isSubQueryBeforeHook = (
   hook: QueryBeforeHook,
 ): hook is SubQueryBeforeHook => 'subQueryHook' in hook;
 
@@ -61,9 +62,10 @@ export const prepareSubQueryForSql: PrepareSubQueryForSql = (
         ? subQuery.q.beforeUpdate
         : subQuery.q.type === 'upsert'
           ? subQuery.q.upsertUpdate && subQuery.q.updateData
-            ? subQuery.q.beforeUpdate && subQuery.q.beforeCreate
-              ? [...subQuery.q.beforeUpdate, ...subQuery.q.beforeCreate]
-              : subQuery.q.beforeUpdate || subQuery.q.beforeCreate
+            ? concatOptionalArrays(
+                subQuery.q.beforeUpdate,
+                subQuery.q.beforeCreate,
+              )
             : subQuery.q.beforeCreate
           : subQuery.q.type === 'delete'
             ? subQuery.q.beforeDelete
@@ -71,7 +73,11 @@ export const prepareSubQueryForSql: PrepareSubQueryForSql = (
     : undefined;
 
   // hooks of deeper sub-queries are already bound to their own queries
-  const deeperHooks = subQuery.q.before?.filter(isSubQueryBeforeHook);
+  const deeperHooks = concatOptionalArrays(
+    subQuery.q.before,
+    // an upsert in a sub-query runs both phases in one SQL statement
+    subQuery.q.upsertCreateBefore,
+  )?.filter(isSubQueryBeforeHook);
   if (beforeAction || deeperHooks?.length) {
     const newSet = new Set(mainQuery.q.beforeSet);
     const filteredHooks: SubQueryBeforeHook[] = [];

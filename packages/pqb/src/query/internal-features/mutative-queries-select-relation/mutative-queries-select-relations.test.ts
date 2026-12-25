@@ -809,6 +809,41 @@ describe('mutative queries select relations', () => {
     });
   });
 
+  describe('running one query object several times', () => {
+    it('should create a record and load its relation in each run', async () => {
+      const UserId = await db.user.get('Id').create(UserData);
+      const q = db.post
+        .create({ ...PostData, UserId, Title: UserData.UserKey })
+        .select('Id', { user: (q) => q.user.select('Name') });
+
+      const posts = [await q, await q];
+
+      const ids = await db.post.order('Id').pluck('Id');
+      expect(ids).toHaveLength(2);
+      expect(posts).toEqual(
+        ids.map((Id) => ({ Id, user: { Name: UserData.Name } })),
+      );
+    });
+
+    it('should update all matching records and load their relations in each run', async () => {
+      const UserId = await db.user.get('Id').create(UserData);
+      const data = { ...PostData, UserId, Title: UserData.UserKey };
+      const q = db.post
+        .where({ UserId })
+        .update({ Body: 'from query' })
+        .select({ user: (q) => q.user.select('Name') });
+      const updated = { user: { Name: UserData.Name } };
+
+      await db.post.create(data);
+      expect(await q).toEqual([updated]);
+
+      await db.post.create(data);
+      expect(await q).toEqual([updated, updated]);
+
+      expect(await db.post.pluck('Body')).toEqual(['from query', 'from query']);
+    });
+  });
+
   describe('primary key with a parser', () => {
     const ProfileTable = defineTable('profile', (t) => ({
       id: t.identity().primaryKey(),
