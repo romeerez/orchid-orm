@@ -28,7 +28,6 @@ import {
   concatOptionalArrays,
   emptyArray,
   MaybePromise,
-  RecordString,
   RecordUnknown,
   ShallowSimplify,
 } from '../../utils';
@@ -526,7 +525,8 @@ const then = async (
 
     // TODO: move computeds after parsing
     let tempColumns: Set<string> | undefined;
-    let renames: RecordString | undefined;
+    // `Map` preserves the insertion order even for numeric column names
+    let renames: Map<string, string> | undefined;
     if (tableHook?.select) {
       for (const [
         column,
@@ -535,7 +535,16 @@ const then = async (
         if (notLoaded) continue;
 
         if (as) {
-          (renames ??= {})[column] = as;
+          renames ??= new Map();
+          renames.set(column, as);
+
+          // When the value is loaded under the name of another renamed column,
+          // it must be moved away before that column takes its name back.
+          const next = renames.get(as);
+          if (next) {
+            renames.delete(as);
+            renames.set(as, next);
+          }
         }
 
         if (temp) {
@@ -544,11 +553,12 @@ const then = async (
       }
 
       if (renames) {
+        const entries = [...renames];
         for (const record of result as RecordUnknown[]) {
-          for (const a in renames) {
-            const value = record[renames[a]];
-            record[renames[a]] = record[a];
-            record[a] = value;
+          for (const [column, as] of entries) {
+            const value = record[as];
+            record[as] = record[column];
+            record[column] = value;
           }
         }
       }
@@ -790,6 +800,9 @@ const then = async (
     // can be set by hooks or by computed columns
     if (tableHook?.select || tempReturnType !== returnType) {
       if (renames) {
+        // names can overlap, so restore them in the reverse order
+        const entries = [...renames].reverse();
+
         // to not mutate the original result because it's passed to hooks
         const renamedResult = Array.from({
           length: (result as RecordUnknown[]).length,
@@ -802,10 +815,10 @@ const then = async (
         ) {
           const record = (result as RecordUnknown[])[i];
           const renamedRecord = (renamedResult[i] = { ...record });
-          for (const a in renames) {
+          for (const [column, as] of entries) {
             // TODO: no need to assign if the one or another is in `tempColumns`
-            renamedRecord[a] = record[renames[a]];
-            renamedRecord[renames[a]] = record[a];
+            renamedRecord[column] = record[as];
+            renamedRecord[as] = record[column];
           }
         }
 

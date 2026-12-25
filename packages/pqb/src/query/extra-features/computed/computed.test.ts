@@ -897,6 +897,17 @@ describe('computed', () => {
         });
       });
 
+      it('should select a dependency under the name of another dependency', async () => {
+        const res = await User.select('runtimeComputed', { id: 'name' }).take();
+
+        assertType<typeof res, { id: string; runtimeComputed: string }>();
+
+        expect(res).toEqual({
+          id: userData.name,
+          runtimeComputed: `${userId} ${userData.name}`,
+        });
+      });
+
       it('should select joined computed column', async () => {
         const q = db.profile
           .join(User, 'id', 'UserId')
@@ -965,6 +976,37 @@ describe('computed', () => {
           name: userData.name,
           password: userData.password,
           runtimeComputed: `${userId} ${userData.name}`,
+        });
+      });
+
+      it('should select joined computed column together with all columns of its table', async () => {
+        const table = testDb(
+          'user',
+          (t) => ({
+            id: t.identity().primaryKey(),
+            name: t.text(),
+          }),
+          undefined,
+          {
+            schema: () => 'schema',
+            computed: (q) => ({
+              label: q.computeAtRuntime(
+                ['name'],
+                (user) => `user ${user.name}`,
+              ),
+            }),
+          },
+        );
+
+        // the join alias matches the column that `label` depends on
+        const res = await db.profile
+          .join(table.as('name'), 'id', 'UserId')
+          .select('name.*', 'name.label')
+          .take();
+
+        expect(res).toEqual({
+          name: expect.objectContaining({ id: userId, name: userData.name }),
+          label: `user ${userData.name}`,
         });
       });
 

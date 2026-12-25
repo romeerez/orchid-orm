@@ -796,6 +796,93 @@ describe('hooks', () => {
       assert.queryHooksBeingCalled({ data: [] });
     });
 
+    it.each([
+      { columns: ['Id', 'Name', 'Password'] },
+      { columns: ['Password', 'Name', 'Id'] },
+    ] as { columns: ('Id' | 'Name' | 'Password')[] }[])(
+      'should select columns under the names of other columns when hooks require $columns',
+      async ({ columns }) => {
+        const after = jest.fn();
+        const afterCommit = jest.fn();
+
+        const user = await db.user
+          .afterCreate(columns, (data) => after(data))
+          .afterCreateCommit(columns, (data) => afterCommit(data))
+          .select({ Id: 'Name', Name: 'Password' })
+          .create(UserData);
+
+        expect(user).toEqual({ Id: UserData.Name, Name: UserData.Password });
+
+        const hookData = [
+          expect.objectContaining({
+            Id: expect.any(Number),
+            Name: UserData.Name,
+            Password: UserData.Password,
+          }),
+        ];
+        expect(after.mock.calls).toEqual([[hookData]]);
+        expect(afterCommit.mock.calls).toEqual([[hookData]]);
+      },
+    );
+
+    describe('names of hook columns are taken by other columns', () => {
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          name: t.text(),
+          name2: t.name('password').text(),
+          name3: t.name('picture').text(),
+        }),
+        undefined,
+        {
+          schema: () => 'schema',
+          computed: (q) => ({
+            name4: q.computeAtRuntime(['name'], (user) => user.name),
+          }),
+        },
+      );
+
+      it('should load a hook column under a free name', async () => {
+        const fn = jest.fn();
+
+        const user = await table
+          .afterCreate(['name', 'name2'], (data) => fn(data))
+          .select('name3', 'name4', { name: 'id' })
+          .create({ name: 'one', name2: 'two', name3: 'three' });
+
+        expect(user).toEqual({
+          name: expect.any(Number),
+          name3: 'three',
+          name4: 'one',
+        });
+        expect(fn.mock.calls).toEqual([
+          [[expect.objectContaining({ name: 'one', name2: 'two' })]],
+        ]);
+      });
+
+      it('should load every hook column under its own free name', async () => {
+        const fn = jest.fn();
+        const ids = Object.fromEntries(
+          Array.from({ length: 19 }, (_, i) => [`name${i + 3}`, 'id' as const]),
+        );
+
+        // the first free names are `name22` for both `name` and `name2`
+        const user = await table
+          .afterCreate(['name', 'name2'], (data) => fn(data))
+          .select({ name: 'id', name2: 'id', ...ids })
+          .create({ name: 'one', name2: 'two', name3: 'three' });
+
+        expect(Object.keys(user)).toHaveLength(21);
+        expect(new Set(Object.values(user))).toEqual(
+          new Set([expect.any(Number)]),
+        );
+        expect(fn.mock.calls).toEqual([
+          [[expect.objectContaining({ name: 'one', name2: 'two' })]],
+        ]);
+      });
+    });
+
     it('should load `hasMany` and `hasOne` relations when the query has a `before` hook', async () => {
       const beforeCreate = jest.fn();
 

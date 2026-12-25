@@ -20,11 +20,11 @@ import { SelectItemExpression } from '../../expressions/select-item-expression';
 import { HookSelect, HookSelectValue } from './hook-select';
 import {
   addValue,
-  getFreeAlias,
   isObjectEmpty,
   RecordString,
   RecordUnknown,
   quoteIdentifier,
+  setFreeAlias,
 } from '../../../utils';
 import { ColumnsParsers } from '../../query-columns/query-column-parsers';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
@@ -96,6 +96,7 @@ export const selectToSqlList = (
     selectAllShape?: RecordUnknown;
     join?: QueryData['join'];
     hookSelect?: HookSelect;
+    selectedComputeds?: QueryData['selectedComputeds'];
     selectShape: Column.QueryColumns;
     parsers?: ColumnsParsers;
     joinedShapes?: QueryData['joinedShapes'];
@@ -138,10 +139,12 @@ export const selectToSqlList = (
           if (index !== -1) {
             const tableName = item.slice(0, index);
             const key = item.slice(index + 1);
+            const as = key === '*' ? tableName : key;
 
-            if (hookSelect?.get(key)) {
-              (selected ??= {})[key] = `"${tableName}"`;
-              (selectedAs ??= {})[key] = key;
+            if (hookSelect) {
+              // `table.*` is a record: it takes the name, but it isn't a column
+              (selected ??= {})[as] = key === '*' || `"${tableName}"`;
+              (selectedAs ??= {})[as] = as;
             }
 
             sql = tableColumnToSql(
@@ -152,11 +155,11 @@ export const selectToSqlList = (
               key,
               quotedAs,
               true,
-              key === '*' ? tableName : key,
+              as,
               jsonList,
             );
           } else {
-            if (hookSelect?.get(item)) {
+            if (hookSelect) {
               (selected ??= {})[item] = quotedAs;
               (selectedAs ??= {})[item] = item;
             }
@@ -290,6 +293,7 @@ export const selectToSqlList = (
   }
 
   if (hookSelect) {
+    let takenNames: RecordUnknown | undefined;
     for (const column of hookSelect.keys()) {
       const item = hookSelect.get(column) as HookSelectValue;
       const { select } = item;
@@ -352,7 +356,12 @@ export const selectToSqlList = (
 
       let name = columnName;
       if (selectedTable) {
-        name = getFreeAlias(selected, column);
+        takenNames ??= {
+          ...selected,
+          ...query.selectedComputeds,
+          ...Object.fromEntries(hookSelect),
+        };
+        name = setFreeAlias(takenNames, column, true);
 
         item.as = name;
         item.temp = name;
@@ -393,6 +402,7 @@ export const selectToSql = (
     selectAllShape?: RecordUnknown;
     join?: QueryData['join'];
     hookSelect?: HookSelect;
+    selectedComputeds?: QueryData['selectedComputeds'];
     selectShape: Column.QueryColumns;
     parsers?: ColumnsParsers;
     joinedShapes?: QueryData['joinedShapes'];
