@@ -829,7 +829,7 @@ const transaction = <T>(
     if (log && sql.text) log.afterQuery(sql, ctx.logData);
     if (log) ctx.logData = log.beforeQuery(commitSql);
 
-    if (state || !asyncStorage) {
+    if (state?.transactionAdapter || !asyncStorage) {
       const parentTransactionId = state?.transactionId;
       const parentTransactionRole = state?.transactionRole;
       const parentTransactionSetConfig = state?.transactionSetConfig;
@@ -862,11 +862,12 @@ const transaction = <T>(
       }
     }
 
+    // The state of `withOptions` is shared by its parallel queries and transactions, so the transaction gets its own.
     ctx.state = {
-      ...options,
-      role: undefined,
-      setConfig: undefined,
-      nestedSqlSession: undefined,
+      ...state,
+      // Keep the log of `withOptions` even when it is undefined: `options.log` may come from the config of the instance.
+      log: state ? state.log : log,
+      schema: options?.schema ?? state?.schema,
       transactionAdapter,
       transactionId,
       transactionRole: options?.role,

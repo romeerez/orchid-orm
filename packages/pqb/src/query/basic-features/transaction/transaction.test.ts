@@ -2,6 +2,8 @@ import {
   assertType,
   db,
   createTestDb,
+  expectSql,
+  testAdapter,
   testDb,
   testDbOptions,
   useTestDatabase,
@@ -10,6 +12,7 @@ import {
 } from 'test-utils';
 import { AfterCommitError } from './transaction';
 import { noop } from '../../../utils';
+import { createDbWithAdapter } from '../../db';
 import {
   AdapterClass,
   HackySavepointState,
@@ -251,6 +254,180 @@ describe('transaction', () => {
         [expect.stringContaining(`SELECT 1 AS a`)],
         [expect.stringContaining(`COMMIT`)],
       ]);
+    });
+  });
+
+  describe('inside withOptions', () => {
+    const getTransactionId = async () => {
+      const { rows } = await db.$query<{
+        id: string;
+      }>`SELECT txid_current()::text id`;
+      return rows[0].id;
+    };
+
+    it('should run queries of parallel transactions in their own transactions', async () => {
+      const [[a1, a2], [b1, b2]] = await db.$withOptions({ log: false }, () =>
+        Promise.all(
+          [1, 2].map(() =>
+            db.$transaction(async () => [
+              await getTransactionId(),
+              await getTransactionId(),
+            ]),
+          ),
+        ),
+      );
+
+      expect(a1).toBe(a2);
+      expect(b1).toBe(b2);
+      expect(a1).not.toBe(b1);
+    });
+
+    it('should not report a transaction in the surrounding withOptions callback', async () => {
+      const started = Promise.withResolvers<void>();
+      const ended = Promise.withResolvers<void>();
+
+      await db.$withOptions({ log: false }, async () => {
+        const transaction = db.$transaction(async () => {
+          started.resolve();
+          await ended.promise;
+          return db.$isInTransaction();
+        });
+
+        await started.promise;
+        const isOuterInTransaction = db.$isInTransaction();
+        ended.resolve();
+
+        expect(await transaction).toBe(true);
+        expect(isOuterInTransaction).toBe(false);
+      });
+    });
+
+    it('should roll back a query when its after hook throws', async () => {
+      const Name = 'transaction inside withOptions';
+
+      await expect(
+        db.$withOptions({ log: false }, async () => {
+          await db.user.insert({ ...UserData, Name }).afterCreate([], () => {
+            throw new Error('hook');
+          });
+        }),
+      ).rejects.toThrow('hook');
+
+      expect(await db.user.where({ Name }).count()).toBe(0);
+    });
+
+    it('should prefer role and setConfig of withOptions', async () => {
+      const getContext = async () => {
+        const { rows } = await db.$query`
+          SELECT
+            current_role AS role,
+            current_setting('app.scope', true) AS scope,
+            current_setting('app.trx', true) AS trx
+        `;
+        return rows[0];
+      };
+      const { role } = (await getContext()) as { role: string };
+      const getOptions = (trx: string) => ({
+        role,
+        setConfig: { 'app.scope': 'overridden', 'app.trx': trx },
+      });
+
+      const contexts = await db.$withOptions(
+        { role: 'app-user', setConfig: { 'app.scope': 'scope' } },
+        () =>
+          db.$transaction(getOptions('outer'), async () => [
+            await getContext(),
+            await db.$transaction(getOptions('nested'), getContext),
+          ]),
+      );
+
+      const outer = { role: 'app-user', scope: 'scope', trx: 'outer' };
+      expect(contexts).toEqual([outer, { ...outer, trx: 'nested' }]);
+    });
+
+    it('should keep the schema unless the transaction sets its own', async () => {
+      const localDb = createDbWithAdapter({ adapter: testAdapter });
+      const table = localDb('table');
+      const getSql = async () => table.toSQL();
+
+      const [sql1, sql2, sql3] = await localDb.withOptions(
+        { schema: 'scope' },
+        async () => [
+          await localDb.transaction(getSql),
+          await localDb.transaction({ schema: 'transaction' }, getSql),
+          await getSql(),
+        ],
+      );
+
+      expectSql(sql1, `SELECT * FROM "scope"."table"`);
+      expectSql(sql2, `SELECT * FROM "transaction"."table"`);
+      expectSql(sql3, `SELECT * FROM "scope"."table"`);
+    });
+
+    it('should keep the log of withOptions', async () => {
+      const log = jest.spyOn(console, 'log').mockImplementation(noop);
+      const afterQuery = jest.fn();
+      const localDb = createDbWithAdapter({
+        adapter: testAdapter,
+        log: { afterQuery },
+      });
+
+      await localDb.withOptions({ log: true }, () =>
+        localDb.transaction(async () => {
+          await localDb.query`SELECT 1 AS a`;
+        }),
+      );
+
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('SELECT 1 AS a'),
+      );
+      expect(afterQuery).not.toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'SELECT 1 AS a' }),
+        expect.anything(),
+      );
+    });
+
+    it('should respect log(false) of a query when withOptions disables the log', async () => {
+      const afterQuery = jest.fn();
+      const localDb = createDbWithAdapter({
+        adapter: testAdapter,
+        log: { afterQuery },
+      });
+
+      await localDb.withOptions({ log: false }, () =>
+        localDb.transaction(async () => {
+          await localDb('user', undefined, undefined, { schema: 'schema' })
+            .count()
+            .log(false);
+        }),
+      );
+
+      expect(afterQuery).not.toHaveBeenCalledWith(
+        expect.objectContaining({ text: expect.stringContaining('count(*)') }),
+        expect.anything(),
+      );
+    });
+
+    it('should run afterCommit hooks once, only for the committed transaction', async () => {
+      const failed = jest.fn();
+      const committed = jest.fn();
+
+      await db.$withOptions({ log: false }, async () => {
+        await db
+          .$transaction(async () => {
+            db.$afterCommit(failed);
+            throw new Error('error');
+          })
+          .catch(noop);
+
+        await db.$transaction(async () => {
+          db.$afterCommit(committed);
+        });
+        await db.$transaction(async () => {});
+      });
+
+      expect(failed).not.toHaveBeenCalled();
+      expect(committed).toHaveBeenCalledTimes(1);
     });
   });
 

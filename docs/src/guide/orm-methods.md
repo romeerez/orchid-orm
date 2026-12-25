@@ -252,7 +252,8 @@ SQL session options apply to all Orchid queries including:
 **Nested SQL session scopes are not allowed.**
 
 If an outer scope already has `role` or `setConfig`, attempting to set them again in a nested `$withOptions` call will throw an error.
-For transaction-bound work that needs nested overrides, pass `role` and `setConfig` to nested `$transaction` calls instead.
+To override them for a part of the work, use `$transaction` instead of `$withOptions` for the outer scope: a nested `$transaction` inherits `role` and `setConfig` of the outer one, and can override them.
+`$withOptions` applies its `role` and `setConfig` around each query, so a `$transaction` inside it cannot override them.
 
 ```ts
 await db.$withOptions({ role: 'app_user' }, async () => {
