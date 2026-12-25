@@ -1,5 +1,33 @@
 # orchid-orm
 
+## 1.78.70
+
+### Patch Changes
+
+- fa0dbe90: Fix `OR` conditions bypassing other conditions in `join`, `whereExists`, `delete` with `join`, and `updateFrom` (#956)
+- d2746e6c: Fix migration generation for column type changes such as `integer` to `boolean` and `uuid` to `text` (#962)
+- 77329b0a: Fix values from `before` hooks leaking between runs of the same query (#1008)
+- ccb1bd80: Fix running the same `update` query again after a run with nothing to set (#1025)
+- 4d82c659: Reject queries that start after their transaction has ended, for example because of a missing `await`, instead of running them outside of it (#1009)
+- d46ada40: Fix invalid SQL of `join`, `whereExists`, and `updateFrom` with an object of several columns (#1038)
+- eeae885b: Fix nested `$transaction` ignoring its `role` and `setConfig` outside of test transactions (#808)
+- e240d142: Fix `join` and `whereExists` comparing arrays instead of columns in a sub-query selected with `get` or `getOptional` (#948)
+- fe597079: Fix migration generation when recreating a renamed column or an array column (#1015)
+- 77cd4a7b: Fix running the same `insert` or `create` query more than once when a column has a runtime `default` (#1024)
+- 2e88bf7c: Fix `role` and `setConfig` of `$withOptions` inside a transaction affecting other queries, and not applying to some caught mutations (#1034)
+- Updated dependencies [fa0dbe90]
+- Updated dependencies [d2746e6c]
+- Updated dependencies [77329b0a]
+- Updated dependencies [ccb1bd80]
+- Updated dependencies [4d82c659]
+- Updated dependencies [d46ada40]
+- Updated dependencies [eeae885b]
+- Updated dependencies [e240d142]
+- Updated dependencies [77cd4a7b]
+- Updated dependencies [2e88bf7c]
+  - pqb@0.73.58
+  - rake-db@2.37.70
+
 ## 1.78.69
 
 ### Patch Changes

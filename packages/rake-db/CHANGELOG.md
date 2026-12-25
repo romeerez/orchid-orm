@@ -1,5 +1,22 @@
 # rake-db
 
+## 2.37.70
+
+### Patch Changes
+
+- d2746e6c: Fix migration generation for column type changes such as `integer` to `boolean` and `uuid` to `text` (#962)
+- Updated dependencies [fa0dbe90]
+- Updated dependencies [d2746e6c]
+- Updated dependencies [77329b0a]
+- Updated dependencies [ccb1bd80]
+- Updated dependencies [4d82c659]
+- Updated dependencies [d46ada40]
+- Updated dependencies [eeae885b]
+- Updated dependencies [e240d142]
+- Updated dependencies [77cd4a7b]
+- Updated dependencies [2e88bf7c]
+  - pqb@0.73.58
+
 ## 2.37.69
 
 ### Patch Changes
