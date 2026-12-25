@@ -24,7 +24,6 @@ import {
   sqlSessionContextHasState,
 } from '../../adapters/features/sql-session-context';
 import {
-  callWithThis,
   commitSql,
   emptyArray,
   MaybePromise,
@@ -44,6 +43,10 @@ import { SingleSql, SingleSqlItem, Sql } from '../sql/sql';
 import { countSelect } from '../expressions/raw-sql';
 import { applyTransforms } from '../extra-features/data-transform/transform';
 import { HandleResult, QueryAfterHook, QueryBeforeHook } from '../query-data';
+import {
+  callBeforeHooks,
+  toSqlWithHookSets,
+} from '../extra-features/hooks/hook-sets';
 import { PickQueryReturnType } from '../pick-query-types';
 import {
   AsyncState,
@@ -346,11 +349,15 @@ const then = async (
   const localError = queryError;
 
   try {
+    let hookSets = query.upsertSecondHookSets;
+    // only for this run
+    if (hookSets) query.upsertSecondHookSets = undefined;
     if (beforeHooks) {
-      await Promise.all(beforeHooks.map(callWithThis, q));
+      hookSets ??= [];
+      await Promise.all(callBeforeHooks(q, beforeHooks, hookSets));
     }
 
-    const localSql = (sql = q.toSQL(true));
+    const localSql = (sql = toSqlWithHookSets(q, hookSets));
     // The next run of an empty update can remove `count(*)` from the query before this result is handled.
     const resultQuery = query.select === countSelect ? _clone(q) : q;
 
@@ -359,8 +366,8 @@ const then = async (
 
       for (const data of q.q.dynamicBefore) {
         if (data.before) {
-          for (const before of data.before) {
-            const promise = before(q);
+          // SQL is already built, so the values from these hooks aren't used
+          for (const promise of callBeforeHooks(q, data.before, [])) {
             if (promise) (promises ??= []).push(promise);
           }
         }
@@ -421,7 +428,7 @@ const then = async (
       }
 
       if (runAfterQuery) {
-        const r = await runAfterQuery(queryResult);
+        const r = await runAfterQuery(queryResult, hookSets);
         if (r) {
           return resolve ? resolve(r.result) : r.result;
         }

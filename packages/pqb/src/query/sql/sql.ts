@@ -17,6 +17,7 @@ import { QueryType } from '../query-data';
 import { wrapMainQueryInCte } from './wrap-main-query-in-cte';
 import { OrchidOrmInternalError } from '../errors';
 import { QuerySchema } from '../basic-features/schema/schema';
+import { HookSet } from '../extra-features/hooks/hook-sets';
 import { getQuerySchema } from '../basic-features/storage/storage';
 import { MutativeQueriesSelectRelationsSqlProp } from '../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
 import { type RecordUnknown } from '../../utils';
@@ -38,7 +39,10 @@ export interface SingleSqlItem {
 // is executed immediately after querying SQL.
 // `then` early returns its result if `runAfterQuery` returns a result.
 export interface RunAfterQuery {
-  (queryResult: QueryResult): void | Promise<{ result: unknown }>;
+  (
+    queryResult: QueryResult,
+    hookSets?: HookSet[],
+  ): void | Promise<{ result: unknown }>;
 }
 
 export interface SingleSql extends SingleSqlItem, SqlCommonOptions {}

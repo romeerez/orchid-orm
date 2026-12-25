@@ -436,6 +436,108 @@ describe('hooks', () => {
       expect(res.password).toBe('from hook');
       expect(cols).toEqual(['name']);
     });
+
+    it('should let the last `set` call win when hooks are async', async () => {
+      const q = User.beforeCreate(async ({ set }) => {
+        await User.beforeCreate(({ set }) => set({ password: 'nested' }))
+          .insert({ name: 'nested' })
+          // start it before the next hook is called
+          .then();
+        set({ password: 'late' });
+      })
+        .beforeCreate(({ set }) => set({ name: 'early', password: 'early' }))
+        .insert({ name: 'name' });
+
+      await q;
+
+      expect(await User.order('id').select('name', 'password')).toEqual([
+        { name: 'nested', password: 'nested' },
+        { name: 'early', password: 'late' },
+      ]);
+    });
+
+    it('should set values of a sub-query when `upsert` creates a record', async () => {
+      const createUser = User.beforeCreate(({ set }) => {
+        set({ password: 'from hook' });
+      })
+        .get('id')
+        .create({ name: 'name' });
+
+      const UserId = await db.profile
+        .find(0)
+        .upsert({
+          update: { Bio: 'updated' },
+          create: { Bio: 'created', UserId: () => createUser },
+        })
+        .get('UserId');
+
+      expect(await User.find(UserId!).get('password')).toBe('from hook');
+    });
+
+    describe('running one query object several times', () => {
+      const setInEachRun = (...sets: { name?: string; password?: string }[]) =>
+        User.beforeCreate(({ set }) => {
+          const values = sets.shift();
+          if (values) set(values);
+        });
+
+      it('should set values of each run when running in parallel', async () => {
+        const q = setInEachRun({ password: 'one' }, { password: 'two' }).insert(
+          { name: 'name' },
+        );
+
+        await Promise.all([q, q]);
+
+        expect(await User.order('id').pluck('password')).toEqual([
+          'one',
+          'two',
+        ]);
+      });
+
+      it('should not keep values for a run that does not call `set`', async () => {
+        const q = setInEachRun({ name: 'from hook', password: 'one' })
+          .select('name', 'password')
+          .create({ name: 'name' });
+
+        expect(await q).toEqual({ name: 'from hook', password: 'one' });
+        expect(await q).toEqual({ name: 'name', password: 'password' });
+      });
+
+      it('should not keep values for a later run of the second query of `upsert`', async () => {
+        const names = ['from hook'];
+        let secondQuery: PromiseLike<unknown> | undefined;
+        await User.beforeUpdate(({ set }) => {
+          const name = names.shift();
+          if (name) set({ name });
+        })
+          .afterQuery((_, q) => {
+            secondQuery = q;
+          })
+          .findBy({ name: 'name' })
+          .upsert({ update: { name: 'given' }, create: { name: 'name' } });
+
+        await secondQuery;
+
+        expect(await User.pluck('name')).toEqual(['given']);
+      });
+
+      it('should set values of each run in a sub-query', async () => {
+        const Id = await db.profile.get('Id').create({ Bio: 'bio' });
+        const q = db.profile.find(Id).update({
+          UserId: () =>
+            setInEachRun({ password: 'one' }, { password: 'two' })
+              .get('id')
+              .create({ name: 'name' }),
+        });
+
+        await Promise.all([q, q]);
+
+        expect(await User.order('id').pluck('password')).toEqual([
+          'one',
+          'two',
+        ]);
+      });
+    });
   });
 
   describe('select', () => {
@@ -1410,7 +1512,12 @@ describe('hooks', () => {
 
       const q = User.find(Id)
         .upsert({
-          update: { Name: 'new name' },
+          update: {
+            Name: 'new name',
+            // hooks replace these values
+            Active: true,
+            Picture: 'from update',
+          },
           create: UserData,
         })
         .select('*', 'Password');

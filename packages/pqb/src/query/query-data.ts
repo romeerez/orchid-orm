@@ -35,6 +35,7 @@ import { QueryDataAliases } from './basic-features/as/as';
 import { AfterCommitErrorHandler } from './basic-features/transaction/transaction';
 import { Sql } from './sql/sql';
 import { QueryDataTransform } from './extra-features/data-transform/transform';
+import { HookSet } from './extra-features/hooks/hook-sets';
 import { QueryHookUtils } from './extra-features/hooks/hooks';
 import { SelectItem } from './basic-features/select/select.sql';
 import { QueryDataSources } from './extra-features/search/search.sql';
@@ -288,9 +289,12 @@ export interface QueryData
   // It is used by `joinQueryChainHOF` to customize the outer query of a chained relation.
   outerQuery?: Query;
 
-  // `set` data for insert or update that was set from a `before*` hook
+  // `set` data for insert or update that was set from a `before*` hook,
+  // belongs to one run, see `toSqlWithHookSets`
   hookCreateSet?: RecordUnknown[];
   hookUpdateSet?: RecordUnknown[];
+  // values from hooks of the first query, for the second query of `upsert` and `orCreate`
+  upsertSecondHookSets?: HookSet[];
 
   appendQueries?: SubQueryForSql[];
   asFns?: AsFn[];

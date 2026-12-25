@@ -20,6 +20,7 @@ import {
   QueryBeforeActionHook,
   QueryBeforeHook,
 } from '../../query-data';
+import { getCurrentHookSets, HookSet } from './hook-sets';
 
 // A function type for after-hook. Constructs type of data argument based on selected columns.
 export type AfterHook<
@@ -126,7 +127,8 @@ export class QueryHookUtils<T extends PickQueryInputType> {
   constructor(
     public query: IsQuery,
     public columns: string[],
-    private key: 'hookCreateSet' | 'hookUpdateSet',
+    private key: HookSet['key'],
+    private hookSets = getCurrentHookSets(),
   ) {}
 
   set = (data: {
@@ -140,7 +142,11 @@ export class QueryHookUtils<T extends PickQueryInputType> {
         set[key] = data[key];
       }
     }
-    pushQueryValueImmutable(this.query, this.key, set);
+    this.hookSets.push({
+      q: (this.query as unknown as PickQueryQ).q,
+      key: this.key,
+      set,
+    });
   };
 }
 

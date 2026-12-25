@@ -584,6 +584,7 @@ const processHookSet = (
     return { columns: [...newColumns], insertFrom, queryColumnsCount, values };
   }
 
+  let rows: unknown[][] | undefined;
   columns.forEach((column, i) => {
     if (column in hookSet) {
       const fromHook = {
@@ -595,7 +596,9 @@ const processHookSet = (
           quotedAs,
         ),
       };
-      for (const row of values) {
+      // Keep the original rows intact for subsequent runs.
+      rows ??= values.map((row) => row.slice());
+      for (const row of rows) {
         row[i] = fromHook;
       }
     }
@@ -616,7 +619,7 @@ const processHookSet = (
   return {
     hookSetSql,
     columns: addHookSetColumns ? [...columns, ...addHookSetColumns] : columns,
-    values,
+    values: rows ?? values,
   };
 };
 
