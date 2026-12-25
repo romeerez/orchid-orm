@@ -1455,6 +1455,24 @@ describe('updateMany', () => {
       );
     });
 
+    it('should bind values in the column order of the first record (#1098)', () => {
+      expectSql(
+        db.user
+          .updateManyOptional([
+            { Id: 1, Name: 'Alice', Password: 'a' },
+            { Password: 'b', Name: 'Bob', Id: 2 },
+          ])
+          .toSQL(),
+        `
+          UPDATE "schema"."user" "User"
+          SET "updated_at" = now(), "name" = "v"."name", "password" = "v"."password"
+          FROM (VALUES ($1::int4, $2::text, $3::text), ($4, $5, $6)) "v"("id", "name", "password")
+          WHERE "User"."id" = "v"."id"
+        `,
+        [1, 'Alice', 'a', 2, 'Bob', 'b'],
+      );
+    });
+
     it('should support composite primary keys', () => {
       expectSql(
         db.uniqueTable
@@ -1702,6 +1720,56 @@ describe('updateMany', () => {
         .order('Id')
         .pluck('Name');
       expect(updated).toEqual(['updated1', 'updated2']);
+    });
+
+    it('should update records with a different order of keys (#1098)', async () => {
+      const [id1, id2, id3] = await db.user
+        .pluck('Id')
+        .createMany([UserData, UserData, UserData]);
+
+      await db.user.updateMany([
+        {
+          Id: id1,
+          Name: 'name 1',
+          Password: 'password 1',
+          Data: { name: 'data 1', tags: ['a'] },
+        },
+        {
+          Data: { name: 'data 2', tags: ['b'] },
+          Password: sql`'password' || ' 2'`,
+          Name: 'name 2',
+          Id: id2,
+        },
+        {
+          Password: 'password 3',
+          Id: id3,
+          Data: null,
+          Name: 'name 3',
+        },
+      ]);
+
+      expect(
+        await db.user.order('Id').select('Id', 'Name', 'Password', 'Data'),
+      ).toEqual([
+        {
+          Id: id1,
+          Name: 'name 1',
+          Password: 'password 1',
+          Data: { name: 'data 1', tags: ['a'] },
+        },
+        {
+          Id: id2,
+          Name: 'name 2',
+          Password: 'password 2',
+          Data: { name: 'data 2', tags: ['b'] },
+        },
+        {
+          Id: id3,
+          Name: 'name 3',
+          Password: 'password 3',
+          Data: null,
+        },
+      ]);
     });
 
     it('should return void with exec', async () => {
