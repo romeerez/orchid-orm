@@ -359,6 +359,28 @@ describe('create functions', () => {
       expect(await q).toBe('run 2');
     });
 
+    it('should keep values in the order of columns when a runtime default is combined with `setOnCreate`', async () => {
+      const table = testDb('User', (t) => ({
+        id: t.serial().primaryKey(),
+        name: t.text().default(() => 'runtime text'),
+        password: t.text(),
+        picture: t
+          .text()
+          .readOnly()
+          .setOnCreate(() => 'from hook'),
+      }));
+
+      const res = await table
+        .select('name', 'password', 'picture')
+        .create({ password: 'password' });
+
+      expect(res).toEqual({
+        name: 'runtime text',
+        password: 'password',
+        picture: 'from hook',
+      });
+    });
+
     it('should a create record with a sub query result for the column value', () => {
       const q = db.user.create({
         Name: () => db.user.get('Name'),

@@ -674,13 +674,14 @@ const encodeRow = (
     encodeValue(ctx, values, QueryClass, value, quotedAs),
   );
 
+  // must follow the order of columns: runtime defaults go last
+  if (hookSetSql) arr.push(hookSetSql);
+
   if (runtimeDefaults) {
     for (const fn of runtimeDefaults) {
       arr.push(addValue(values, fn()));
     }
   }
-
-  if (hookSetSql) arr.push(hookSetSql);
 
   return arr.join(', ');
 };
