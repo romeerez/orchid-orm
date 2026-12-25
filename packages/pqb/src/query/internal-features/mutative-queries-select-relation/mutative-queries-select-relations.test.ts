@@ -1039,6 +1039,23 @@ describe('mutative queries select relations', () => {
       expect(all).toEqual([]);
     });
 
+    it('should work for a relation value in delete when an `after` hook requires the primary key', async () => {
+      const user = await db.user.create({
+        ...UserData,
+        profileNoFkey: { create: ProfileData },
+      });
+
+      const res = await db.user
+        .afterDelete(['Id'], () => {})
+        .find(user.Id)
+        .delete()
+        .select({
+          Id: (q) => q.profileNoFkey.get('Bio'),
+        });
+
+      expect(res.Id).toBe(ProfileData.Bio);
+    });
+
     describe('in a batch', () => {
       it('should work when inserting a batch', async () => {
         setMaxBindingParams(5);

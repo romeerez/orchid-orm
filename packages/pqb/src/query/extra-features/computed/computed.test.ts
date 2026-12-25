@@ -1126,6 +1126,45 @@ describe('computed', () => {
       });
     });
 
+    describe('dependency with `select(false)`', () => {
+      const User = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          password: t.text().select(false),
+        }),
+        undefined,
+        {
+          schema: () => 'schema',
+          computed: (q) => ({
+            passwordLength: q.computeAtRuntime(
+              ['password'],
+              (record) => record.password.length,
+            ),
+          }),
+        },
+      );
+
+      const q = User.select('id', 'passwordLength');
+
+      it.each([
+        ['from', () => testDb.from(q)],
+        ['unionAll', () => q.unionAll(q)],
+        [
+          'nested from with joinLateral',
+          () =>
+            testDb
+              .from(testDb.from(q))
+              .joinLateral(q.as('other'), (other) => other),
+        ],
+      ])('should be hidden in the result of `%s`', async (_, query) => {
+        const [record] = await query();
+
+        expect(record.id).toBe(userId);
+        expect(record).not.toHaveProperty('password');
+      });
+    });
+
     describe('sub-select', () => {
       it('should select many', async () => {
         const res = await User.select({

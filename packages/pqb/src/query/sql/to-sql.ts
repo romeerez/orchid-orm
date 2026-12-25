@@ -58,6 +58,8 @@ export interface ToSqlValues {
 export interface TopToSqlCtx
   extends ToSqlOptionsInternal, HasCteHooks, ToSqlValues {
   topCtx: TopToSqlCtx;
+  // is not set for a raw SQL expression
+  q?: QueryData;
   topCTE?: TopCTE;
   tableHook?: TableHook;
   mutativeQueriesSelectRelationsSqlState?: MutativeQueriesSelectRelationsSqlState;
