@@ -21,6 +21,7 @@ import {
   PickQuerySelectableRelations,
   UpdateSelf,
   prepareSubQueryForSql,
+  quoteIdentifier,
 } from 'pqb/internal';
 import { Query } from 'pqb';
 import { HasOneNestedInsert } from '../has-one/has-one';
@@ -460,11 +461,11 @@ const getColumnKeyFromDbName = (query: Query, name: string) => {
 
 export const selectCteColumnsSql = (cteAs: string, columns: string[]) =>
   `(SELECT ${columns
-    .map((c) => `"${cteAs}"."${c}"`)
-    .join(', ')} FROM "${cteAs}")`;
+    .map((c) => `${quoteIdentifier(cteAs)}.${quoteIdentifier(c)}`)
+    .join(', ')} FROM ${quoteIdentifier(cteAs)})`;
 
 export const selectCteColumnSql = (cteAs: string, column: string) =>
-  `(SELECT "${cteAs}"."${column}" FROM "${cteAs}")`;
+  `(SELECT ${quoteIdentifier(cteAs)}.${quoteIdentifier(column)} FROM ${quoteIdentifier(cteAs)})`;
 
 export const makeNestedUpdateRelationIds = (
   q: Query,
@@ -514,7 +515,7 @@ export const selectCteColumnFromManySql = (
   rowIndex: number,
   count: number,
 ) => {
-  let sql = `(SELECT "${cteAs}"."${column}" FROM "${cteAs}"`;
+  let sql = `(SELECT ${quoteIdentifier(cteAs)}.${quoteIdentifier(column)} FROM ${quoteIdentifier(cteAs)}`;
   if (count > 1) {
     sql += ` LIMIT 1`;
     if (rowIndex) sql += ` OFFSET ${rowIndex}`;
@@ -530,7 +531,7 @@ export const selectCteColumnMustExistSql = (
   const selectColumn = selectCteColumnSql(cteAs, column);
 
   return i === 0
-    ? `CASE WHEN (SELECT count(*) FROM "${cteAs}") = 0 AND (SELECT ':not-found:1:0')::int = 0 THEN NULL ELSE ${selectColumn} END`
+    ? `CASE WHEN (SELECT count(*) FROM ${quoteIdentifier(cteAs)}) = 0 AND (SELECT ':not-found:1:0')::int = 0 THEN NULL ELSE ${selectColumn} END`
     : selectColumn;
 };
 

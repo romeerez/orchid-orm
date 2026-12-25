@@ -58,6 +58,7 @@ import {
   EmptyObject,
   MaybeArray,
   pushOrNewArray,
+  quoteIdentifier,
   RecordString,
   RecordUnknown,
   toArray,
@@ -497,9 +498,11 @@ export class Db<
           let item: SelectAllColumn;
           if (selectSql) {
             item = (ctx, quotedAs) =>
-              `(${selectSql.toSQL(ctx, quotedAs)}) "${key}"`;
+              `(${selectSql.toSQL(ctx, quotedAs)}) ${quoteIdentifier(key)}`;
           } else {
-            item = data.name ? `"${data.name}" "${key}"` : `"${key}"`;
+            item = data.name
+              ? `${quoteIdentifier(data.name)} ${quoteIdentifier(key)}`
+              : quoteIdentifier(key);
           }
 
           list.push(item);
