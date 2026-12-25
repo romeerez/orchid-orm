@@ -81,23 +81,42 @@ interface QueryDataWithLanguage extends QueryDataForWhere {
   language?: QueryData['language'];
 }
 
+/**
+ * A string, or an object when the SQL has a top-level `OR` made by the query builder.
+ * Use `conditionToSql` or `groupOr` to interpolate it.
+ */
+export type ConditionSql = string | { or: string };
+
+export const conditionToSql = (condition: ConditionSql): string =>
+  typeof condition === 'string' ? condition : condition.or;
+
+/**
+ * SQL of a condition that is about to be joined with others by `AND`.
+ */
+export const groupOr = (condition: ConditionSql): string =>
+  typeof condition === 'string' ? condition : `(${condition.or})`;
+
+/**
+ * Joins two conditions by `AND`, adding parentheses to `{ or: string }`.
+ * If only one of them has SQL, returns it unchanged.
+ */
+export const joinConditions = (
+  a: ConditionSql | undefined,
+  b: ConditionSql | undefined,
+): ConditionSql | undefined => {
+  if (!b) return a;
+  return a ? `${groupOr(a)} AND ${groupOr(b)}` : b;
+};
+
 export const pushWhereStatementSql = (
   ctx: ToSQLCtx,
   table: ToSQLQuery,
   query: QueryDataForWhere,
   quotedAs?: string,
-  checkIfHasExplicitWhere?: { value?: boolean },
 ) => {
-  const res = whereToSql(
-    ctx,
-    table,
-    query,
-    quotedAs,
-    undefined,
-    checkIfHasExplicitWhere,
-  );
+  const res = whereToSql(ctx, table, query, quotedAs);
   if (res) {
-    ctx.sql.push('WHERE', res);
+    ctx.sql.push('WHERE', conditionToSql(res));
   }
 };
 
@@ -111,7 +130,7 @@ export const pushWhereToSql = (
 ) => {
   const res = whereToSql(ctx, table, query, quotedAs, parens);
   if (res) {
-    sql.push(res);
+    sql.push(conditionToSql(res));
   }
 };
 
@@ -122,8 +141,8 @@ export const whereToSql = (
   quotedAs?: string,
   parens?: boolean,
   checkIfHasExplicitWhere?: { value?: boolean },
-): string | undefined => {
-  let sql: string | undefined;
+): ConditionSql | undefined => {
+  let sql: ConditionSql | undefined;
 
   if (query.scopes) {
     sql = andOrToSql(ctx, table, query, quotedAs, true);
@@ -140,7 +159,7 @@ export const whereToSql = (
       data.or = scopeResult.or;
       const scopeSql = andOrToSql(ctx, table, data, quotedAs, true);
       if (scopeSql) {
-        sql = sql ? sql + ' AND ' + scopeSql : scopeSql;
+        sql = joinConditions(sql, scopeSql);
 
         if (
           checkIfHasExplicitWhere &&
@@ -169,8 +188,9 @@ const andOrToSql = (
   query: QueryDataForWhere,
   quotedAs?: string,
   parens?: boolean,
-): string | undefined => {
+): ConditionSql | undefined => {
   let sql;
+  let hasOr;
   if (query.or) {
     let userAnd: WhereItem[] | undefined;
     let relationAnd: WhereItem[] | undefined;
@@ -190,7 +210,10 @@ const andOrToSql = (
       for (const and of query.or) {
         const orSql = processAnds(and, ctx, table, query, quotedAs);
         // skip groups that add no condition, such as `{ a: undefined }`
-        if (orSql) sql = sql ? `${sql} OR ${orSql}` : orSql;
+        if (orSql) {
+          if (sql) hasOr = true;
+          sql = sql ? `${sql} OR ${orSql}` : orSql;
+        }
       }
     }
 
@@ -199,6 +222,7 @@ const andOrToSql = (
       relationAnd && processAnds(relationAnd, ctx, table, query, quotedAs);
     if (relationSql) {
       sql = sql ? `(${sql}) AND ${relationSql}` : relationSql;
+      hasOr = false;
     }
   } else if (query.and) {
     sql = processAnds(query.and, ctx, table, query, quotedAs);
@@ -206,7 +230,9 @@ const andOrToSql = (
     return;
   }
 
-  return parens && sql ? `(${sql})` : sql;
+  if (!sql) return;
+  if (parens) return `(${sql})`;
+  return hasOr ? { or: sql } : sql;
 };
 
 const isEmptyNotIn = (item: WhereItem) => item === emptyNotInCondition;
@@ -437,7 +463,7 @@ const processWhere = (
         );
 
         const sql = `EXISTS (SELECT 1 FROM ${target}${
-          on ? ` WHERE ${on}` : ''
+          on ? ` WHERE ${conditionToSql(on)}` : ''
         })`;
         if (joinSet) {
           if (joinSet.has(sql)) continue;
