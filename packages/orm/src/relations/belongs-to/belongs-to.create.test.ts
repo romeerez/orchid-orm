@@ -845,7 +845,7 @@ describe('belongsTo create', () => {
         await db.message.createMany([data, data]);
 
         expect(getQueriesCount()).toEqual(1);
-        expect(beforeCreate).toHaveBeenCalledTimes(1);
+        expect(beforeCreate).toHaveBeenCalledTimes(2);
         expect(afterCreate).toHaveBeenCalledTimes(1);
         expect(afterCreate).toHaveBeenCalledWith(
           [

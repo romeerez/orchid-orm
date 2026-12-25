@@ -363,7 +363,7 @@ describe('hasOne update', () => {
       expect(profile2.UserId).toBe(Id);
     });
 
-    it('should apply `setOnUpdate` to the previously connected record', async () => {
+    describe('setting values in hooks', () => {
       const { defineTable } = createTableFactory({ schema: 'schema' });
 
       const LocalUserTable = defineTable('user', (t) => ({
@@ -387,18 +387,44 @@ describe('hasOne update', () => {
         { user: LocalUserTable, profile: LocalProfileTable },
       );
 
-      const UserId = await db.user.get('Id').create(UserData);
-      const prevId = await db.profile
-        .get('Id')
-        .create({ ...ProfileData, UserId });
-      const newId = await db.profile.get('Id').create(ProfileData);
+      const createRecords = async () => {
+        const UserId = await db.user.get('Id').create(UserData);
+        const prevId = await db.profile
+          .get('Id')
+          .create({ ...ProfileData, UserId });
+        const newId = await db.profile.get('Id').create(ProfileData);
+        return { UserId, prevId, newId };
+      };
 
-      await local.user.find(UserId).update({
-        profile: { set: { Id: newId } },
+      it('should apply `setOnUpdate` to the previous and the newly connected records', async () => {
+        const { UserId, prevId, newId } = await createRecords();
+
+        await local.user.find(UserId).update({
+          profile: { set: { Id: newId } },
+        });
+
+        const prev = await db.profile.find(prevId);
+        expect(prev).toMatchObject({ UserId: null, Bio: 'updated' });
+        const connected = await db.profile.find(newId);
+        expect(connected).toMatchObject({ UserId, Bio: 'updated' });
       });
 
-      const prev = await db.profile.find(prevId);
-      expect(prev).toMatchObject({ UserId: null, Bio: 'updated' });
+      it('should apply `setOnUpdate` to the previously connected record when the update is in `with`', async () => {
+        const { UserId, prevId, newId } = await createRecords();
+
+        await db.$qb
+          .with(
+            'q',
+            local.user
+              .find(UserId)
+              .select('Id')
+              .update({ profile: { set: { Id: newId } } }),
+          )
+          .from('q');
+
+        const prev = await db.profile.find(prevId);
+        expect(prev).toMatchObject({ UserId: null, Bio: 'updated' });
+      });
     });
 
     it('should disconnect the previous record when the primary key has `selectSql`', async () => {
@@ -554,7 +580,7 @@ describe('hasOne update', () => {
 
         expect(count).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: profileId }],
@@ -584,7 +610,7 @@ describe('hasOne update', () => {
 
         expect(count).toBe(1);
 
-        expect(beforeUpdate).toHaveBeenCalledTimes(1);
+        expect(beforeUpdate).toHaveBeenCalledTimes(2);
         expect(afterUpdate).toHaveBeenCalledTimes(1);
         expect(afterUpdate).toHaveBeenCalledWith(
           [{ Id: prevId }, { Id: newId }],

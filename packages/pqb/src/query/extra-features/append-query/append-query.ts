@@ -8,6 +8,8 @@ export const _appendQuery = (
   append: Query,
   asFn: (as: string) => void,
   appendAsFn?: (as: string) => void,
+  // hooks of `append` are already collected by `prepareSubQueryForSql`
+  isPrepared?: boolean,
 ) => {
   if (appendAsFn) {
     append = pushQueryValueImmutable(append, 'asFns', appendAsFn);
@@ -17,7 +19,7 @@ export const _appendQuery = (
     pushQueryValueImmutable(
       main,
       'appendQueries',
-      prepareSubQueryForSql(main, append),
+      isPrepared ? append : prepareSubQueryForSql(main, append, true),
     ),
     'asFns',
     asFn,
@@ -33,7 +35,7 @@ export const _appendQueryOnUpsertCreate = (
     pushQueryValueImmutable(
       main,
       'upsertCreateAppendQueries',
-      prepareSubQueryForSql(main, append),
+      prepareSubQueryForSql(main, append, true),
     ),
     'upsertCreateAsFns',
     asFn,

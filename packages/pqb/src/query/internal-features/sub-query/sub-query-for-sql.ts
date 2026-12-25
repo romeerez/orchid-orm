@@ -31,6 +31,8 @@ export interface PrepareSubQueryForSql {
   (
     mainQuery: ArgWithBeforeAndBeforeSet,
     subQuery: PrepareSubQueryForSqlArg,
+    // the sub-query writes to a relation as a part of the main query
+    isNestedWrite?: boolean,
   ): SubQueryForSql;
 }
 
@@ -39,6 +41,7 @@ export interface PrepareSubQueryForSql {
  */
 interface SubQueryBeforeHook extends QueryBeforeHook {
   subQueryHook: QueryBeforeHook;
+  isNestedWrite?: boolean;
 }
 
 export const isSubQueryBeforeHook = (
@@ -48,6 +51,7 @@ export const isSubQueryBeforeHook = (
 export const prepareSubQueryForSql: PrepareSubQueryForSql = (
   mainQuery,
   subQuery,
+  isNestedWrite,
 ) => {
   // used in DynamicRawSql because it doesn't know what callbacks does it need before executing
   if (subQuery.dynamicBefore) {
@@ -82,18 +86,34 @@ export const prepareSubQueryForSql: PrepareSubQueryForSql = (
     const newSet = new Set(mainQuery.q.beforeSet);
     const filteredHooks: SubQueryBeforeHook[] = [];
 
+    // Each nested write needs its own values from the hook. Other sub-queries
+    // can be prepared several times or be dropped from the SQL later,
+    // so they share one call.
     beforeAction?.forEach((hook) => {
-      if (!newSet.has(hook)) {
+      if (isNestedWrite || !newSet.has(hook)) {
         newSet.add(hook);
         filteredHooks.push(
-          Object.assign(() => hook(subQuery as never), { subQueryHook: hook }),
+          Object.assign(() => hook(subQuery as never), {
+            subQueryHook: hook,
+            isNestedWrite,
+          }),
         );
       }
     });
     deeperHooks?.forEach((boundHook) => {
-      if (!newSet.has(boundHook.subQueryHook)) {
+      if (
+        (isNestedWrite && boundHook.isNestedWrite) ||
+        !newSet.has(boundHook.subQueryHook)
+      ) {
         newSet.add(boundHook.subQueryHook);
-        filteredHooks.push(boundHook);
+        filteredHooks.push(
+          isNestedWrite || !boundHook.isNestedWrite
+            ? boundHook
+            : // it is nested in the sub-query, but not in the main query
+              Object.assign(boundHook.bind(undefined), {
+                subQueryHook: boundHook.subQueryHook,
+              }),
+        );
       }
     });
 

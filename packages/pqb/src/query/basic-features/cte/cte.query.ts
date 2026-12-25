@@ -120,7 +120,7 @@ export const _with = (
   _addCte(q, {
     n: name,
     o: options as CteOptions,
-    q: prepareSubQueryForSql(q, query),
+    q: prepareSubQueryForSql(q, query, prepend),
     p: prepend,
   });
 
