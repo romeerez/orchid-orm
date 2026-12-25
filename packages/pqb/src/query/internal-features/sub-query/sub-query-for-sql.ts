@@ -33,6 +33,17 @@ export interface PrepareSubQueryForSql {
   ): SubQueryForSql;
 }
 
+/**
+ * A `before` hook bound to its sub-query.
+ */
+interface SubQueryBeforeHook extends QueryBeforeHook {
+  subQueryHook: QueryBeforeHook;
+}
+
+const isSubQueryBeforeHook = (
+  hook: QueryBeforeHook,
+): hook is SubQueryBeforeHook => 'subQueryHook' in hook;
+
 export const prepareSubQueryForSql: PrepareSubQueryForSql = (
   mainQuery,
   subQuery,
@@ -43,7 +54,7 @@ export const prepareSubQueryForSql: PrepareSubQueryForSql = (
     return subQuery as never;
   }
 
-  let beforeAction = subQuery.q.type
+  const beforeAction = subQuery.q.type
     ? subQuery.q.type === 'insert'
       ? subQuery.q.beforeCreate
       : subQuery.q.type === 'update'
@@ -59,32 +70,30 @@ export const prepareSubQueryForSql: PrepareSubQueryForSql = (
             : undefined
     : undefined;
 
-  const { beforeSet } = subQuery.q;
-  beforeAction =
-    beforeAction && beforeSet
-      ? [...beforeAction, ...beforeSet]
-      : beforeSet
-        ? [...beforeSet]
-        : beforeAction;
-
-  if (beforeAction) {
+  // hooks of deeper sub-queries are already bound to their own queries
+  const deeperHooks = subQuery.q.before?.filter(isSubQueryBeforeHook);
+  if (beforeAction || deeperHooks?.length) {
     const newSet = new Set(mainQuery.q.beforeSet);
-    const filteredHooks = [];
-    for (const hook of beforeAction) {
+    const filteredHooks: SubQueryBeforeHook[] = [];
+
+    beforeAction?.forEach((hook) => {
       if (!newSet.has(hook)) {
         newSet.add(hook);
-        filteredHooks.push(hook);
+        filteredHooks.push(
+          Object.assign(() => hook(subQuery as never), { subQueryHook: hook }),
+        );
       }
-    }
-    mainQuery.q.beforeSet = newSet;
-    beforeAction = filteredHooks;
+    });
+    deeperHooks?.forEach((boundHook) => {
+      if (!newSet.has(boundHook.subQueryHook)) {
+        newSet.add(boundHook.subQueryHook);
+        filteredHooks.push(boundHook);
+      }
+    });
 
-    if (beforeAction.length) {
-      pushQueryArrayImmutable(
-        mainQuery as PickQueryQ,
-        'before',
-        beforeAction.map((fn) => () => fn(subQuery as never)),
-      );
+    if (filteredHooks.length) {
+      mainQuery.q.beforeSet = newSet;
+      pushQueryArrayImmutable(mainQuery as PickQueryQ, 'before', filteredHooks);
     }
   }
 
