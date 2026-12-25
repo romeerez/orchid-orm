@@ -33,6 +33,7 @@ import { getQuerySchema } from '../storage/storage';
 import { fromExpressionToSql } from '../from/from-expression.sql';
 import { SelectItem } from '../select/select.sql';
 import { ColumnsShape } from '../../../columns';
+import { getColumnCastType } from '../../../columns/column.utils';
 
 export type SimpleJoinItemNonSubQueryArgs =
   | [{ [K: string]: string | Expression } | Expression | true]
@@ -265,7 +266,7 @@ export const processJoinItem = (
                       : value,
                 ) +
                 '::' +
-                (column as Column).dataType
+                getColumnCastType(column as Column)
               );
             })
             .join(', ') +

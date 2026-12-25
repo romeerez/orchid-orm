@@ -1,4 +1,5 @@
 import { Column } from './column';
+import type { ArrayColumnValue, ArrayData } from './column-types/array';
 
 export interface DbStructureDomainsMap {
   [K: string]: Column;
@@ -66,4 +67,26 @@ export const setColumnEncode = (
   c.inputSchema = inputSchema;
   c.data = { ...column.data, encode: fn };
   return c;
+};
+
+/**
+ * Returns the SQL type name for casting a value to the type of the column.
+ *
+ * Omits modifiers, such as the length in `varchar(5)`: an explicit cast to a
+ * type with modifiers can silently truncate or round the value.
+ */
+export const getColumnCastType = (column: Column): string => {
+  const { dataType } = column;
+
+  if (dataType === 'array') {
+    const data = column.data as ArrayData<ArrayColumnValue>;
+    const item = data.item as Column;
+
+    // Without quotes, `bit` means `bit(1)`, and the cast truncates each item to one bit.
+    const type = item.dataType === 'bit' ? '"bit"' : getColumnCastType(item);
+
+    return type + '[]'.repeat(data.arrayDims);
+  }
+
+  return dataType === 'enum' ? column.toSQL() : dataType;
 };

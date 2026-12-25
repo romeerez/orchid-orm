@@ -27,6 +27,21 @@ const TableWithReadOnly = testDb(
   { schema: () => 'schema' },
 );
 
+const EnumArrayTable = testDb('enumArray', (t) => ({
+  id: t.integer().primaryKey(),
+  mood: t.enum('update_mood', ['happy', 'sad']).nullable(),
+  schemaMood: t.enum('schema.update_mood', ['happy', 'sad']).nullable(),
+  // The `encode` is for postgres.js v3: it can't encode an array of an enum
+  // that is created after it connects.
+  moods: t
+    .array(t.enum('update_mood', ['happy', 'sad']))
+    .encode((moods: string[]) => `{${moods.join(',')}}`)
+    .nullable(),
+  tags: t.array(t.varchar(3)).nullable(),
+  flags: t.array(t.bit(3)).nullable(),
+  matrix: t.array(t.array(t.integer())).nullable(),
+}));
+
 const minUserData = {
   Name: UserData.Name,
   UserKey: UserData.UserKey,
@@ -1518,6 +1533,43 @@ describe('updateMany', () => {
       );
     });
 
+    it('should cast values of enum and array columns to their types (#950)', () => {
+      expectSql(
+        EnumArrayTable.updateManyOptional([
+          {
+            id: 1,
+            mood: 'happy',
+            schemaMood: 'sad',
+            moods: null,
+            tags: null,
+            flags: null,
+            matrix: null,
+          },
+        ]).toSQL(),
+        `
+          UPDATE "schema"."enum_array" "enumArray"
+          SET
+            "mood" = "v"."mood",
+            "schema_mood" = "v"."schema_mood",
+            "moods" = "v"."moods",
+            "tags" = "v"."tags",
+            "flags" = "v"."flags",
+            "matrix" = "v"."matrix"
+          FROM (VALUES (
+            $1::int4,
+            $2::"update_mood",
+            $3::"schema"."update_mood",
+            $4::"update_mood"[],
+            $5::varchar[],
+            $6::"bit"[],
+            $7::int4[][]
+          )) "v"("id", "mood", "schema_mood", "moods", "tags", "flags", "matrix")
+          WHERE "enumArray"."id" = "v"."id"
+        `,
+        [1, 'happy', 'sad', null, null, null, null],
+      );
+    });
+
     it('should let .set() override per-row columns', () => {
       expectSql(
         db.user
@@ -1730,6 +1782,128 @@ describe('updateMany', () => {
       ]);
 
       expect(count).toBe(1);
+    });
+
+    describe('enum and array columns (#950)', () => {
+      beforeAll(async () => {
+        await testDb.query`
+          CREATE TYPE update_mood AS ENUM ('happy', 'sad');
+          CREATE TYPE "schema".update_mood AS ENUM ('happy', 'sad');
+          CREATE TABLE "schema".enum_array (
+            id int4 PRIMARY KEY,
+            mood update_mood,
+            schema_mood "schema".update_mood,
+            moods update_mood[],
+            tags varchar(3)[],
+            flags bit(3)[],
+            matrix int4[][]
+          );
+          INSERT INTO "schema".enum_array (id) VALUES (1), (2);
+        `;
+      });
+
+      // Drivers read an array of enums differently, so select the columns as text.
+      const selectRows = async () => {
+        const { rows } = await testDb.query`
+          SELECT mood::text, schema_mood::text, moods::text, tags::text, flags::text, matrix::text
+          FROM "schema".enum_array
+          ORDER BY id
+        `;
+        return rows;
+      };
+
+      it('should update the values', async () => {
+        await EnumArrayTable.updateMany([
+          {
+            id: 1,
+            mood: 'happy',
+            schemaMood: 'sad',
+            moods: ['happy', 'sad'],
+            tags: ['a', 'b,"'],
+            flags: ['101', '011'],
+            matrix: [
+              [1, 2],
+              [3, 4],
+            ],
+          },
+          {
+            id: 2,
+            mood: 'sad',
+            schemaMood: 'happy',
+            moods: ['sad'],
+            tags: ['d'],
+            flags: ['111'],
+            matrix: [[5], [6]],
+          },
+        ]);
+
+        expect(await selectRows()).toEqual([
+          {
+            mood: 'happy',
+            schema_mood: 'sad',
+            moods: '{happy,sad}',
+            tags: '{a,"b,\\""}',
+            flags: '{101,011}',
+            matrix: '{{1,2},{3,4}}',
+          },
+          {
+            mood: 'sad',
+            schema_mood: 'happy',
+            moods: '{sad}',
+            tags: '{d}',
+            flags: '{111}',
+            matrix: '{{5},{6}}',
+          },
+        ]);
+      });
+
+      it('should update when the first record has `null` and empty arrays', async () => {
+        await EnumArrayTable.updateMany([
+          {
+            id: 1,
+            mood: null,
+            schemaMood: null,
+            moods: null,
+            tags: [],
+            flags: [],
+            matrix: [],
+          },
+          {
+            id: 2,
+            mood: 'sad',
+            schemaMood: 'happy',
+            moods: ['sad'],
+            tags: ['d'],
+            flags: ['111'],
+            matrix: [[5]],
+          },
+        ]);
+
+        expect(await selectRows()).toEqual([
+          {
+            mood: null,
+            schema_mood: null,
+            moods: null,
+            tags: '{}',
+            flags: '{}',
+            matrix: '{}',
+          },
+          {
+            mood: 'sad',
+            schema_mood: 'happy',
+            moods: '{sad}',
+            tags: '{d}',
+            flags: '{111}',
+            matrix: '{{5}}',
+          },
+        ]);
+      });
+
+      it('should throw when an array item is longer than the column allows', async () => {
+        await expect(
+          EnumArrayTable.updateMany([{ id: 1, tags: ['long'] }]),
+        ).rejects.toThrow('value too long for type character varying(3)');
+      });
     });
   });
 
