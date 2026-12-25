@@ -928,7 +928,8 @@ const result = await db.author.create({
 For `hasOne` and `hasMany` it is available only when updating one record,
 the query must have `find`, `findBy`, or `take` before the update.
 
-`hasOne` and `hasMany` disconnect existing records by nullifying their referencing columns, so the column has to be nullable.
+`hasOne` and `hasMany` disconnect existing records by setting their foreign keys to `null`.
+The foreign key columns must be nullable if any records need to be disconnected.
 
 `hasAndBelongsToMany` deletes existing joining records and creates new ones.
 

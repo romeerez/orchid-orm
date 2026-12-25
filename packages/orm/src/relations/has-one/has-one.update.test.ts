@@ -5,6 +5,8 @@ import {
   useTestORM,
 } from '../../test-utils/orm.test-utils';
 import { db, UserData, ProfileData } from 'test-utils';
+import { createTableFactory } from '../../orm-table/table';
+import { orchidORMWithAdapter } from '../../orm-instance/orm-instance';
 
 describe('hasOne update', () => {
   useTestORM();
@@ -251,6 +253,71 @@ describe('hasOne update', () => {
       expect(profile2.UserId).toBe(Id);
     });
 
+    it('should disconnect the previous record when the condition is a sub-query', async () => {
+      const Id = await db.user.get('Id').create(UserData);
+      const profile1Id = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId: Id });
+      const profile2Id = await db.profile.get('Id').create(ProfileData);
+
+      await db.user.find(Id).update({
+        profile: {
+          set: { Id: (q) => q.max('Id') },
+        },
+      });
+
+      const profile1 = await db.profile.find(profile1Id);
+      expect(profile1.UserId).toBe(null);
+
+      const profile2 = await db.profile.find(profile2Id);
+      expect(profile2.UserId).toBe(Id);
+    });
+
+    it('should run a sub-query in the `set` condition only once', async () => {
+      const Id = await db.user.get('Id').create(UserData);
+      const profileId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, Bio: 'from sub-query' });
+
+      await db.user.find(Id).update({
+        profile: {
+          set: {
+            Bio: () =>
+              db.user.get('Name').create({
+                ...UserData,
+                Name: 'from sub-query',
+              }),
+          },
+        },
+      });
+
+      const profile = await db.profile.find(profileId);
+      expect(profile.UserId).toBe(Id);
+
+      const createdCount = await db.user
+        .where({ Name: 'from sub-query' })
+        .count();
+      expect(createdCount).toBe(1);
+    });
+
+    it('should keep an already connected record when the foreign key is not nullable', async () => {
+      const ProfileId = await db.profile.get('Id').create(ProfileData);
+      const picId = await db.profilePic.get('Id').create({
+        ProfileId,
+        ProfilePicKey: 'key',
+        Url: 'url',
+      });
+
+      await db.profile.find(ProfileId).update({
+        pic: {
+          set: { Id: picId },
+        },
+      });
+
+      const pic = await db.profilePic.find(picId);
+      expect(pic.ProfileId).toBe(ProfileId);
+    });
+
     it('should set related record in upsert update branch', async () => {
       const user = await db.user.create({
         ...UserData,
@@ -296,6 +363,161 @@ describe('hasOne update', () => {
       expect(profile2.UserId).toBe(Id);
     });
 
+    it('should apply `setOnUpdate` to the previously connected record', async () => {
+      const { defineTable } = createTableFactory({ schema: 'schema' });
+
+      const LocalUserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+      })).relations((user) => ({
+        profile: user('Id').hasOne(() => LocalProfileTable('UserId')),
+      }));
+
+      const LocalProfileTable = defineTable('profile', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+        UserId: t.name('user_id').integer().nullable(),
+        Bio: t
+          .name('bio')
+          .text()
+          .nullable()
+          .setOnUpdate(() => 'updated'),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: LocalUserTable, profile: LocalProfileTable },
+      );
+
+      const UserId = await db.user.get('Id').create(UserData);
+      const prevId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId });
+      const newId = await db.profile.get('Id').create(ProfileData);
+
+      await local.user.find(UserId).update({
+        profile: { set: { Id: newId } },
+      });
+
+      const prev = await db.profile.find(prevId);
+      expect(prev).toMatchObject({ UserId: null, Bio: 'updated' });
+    });
+
+    it('should disconnect the previous record when the primary key has `selectSql`', async () => {
+      const { defineTable, sql } = createTableFactory({ schema: 'schema' });
+
+      const LocalUserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+      })).relations((user) => ({
+        profile: user('Id').hasOne(() => LocalProfileTable('UserId')),
+      }));
+
+      const LocalProfileTable = defineTable('profile', (t) => ({
+        Id: t
+          .name('id')
+          .identity()
+          .primaryKey()
+          .selectSql((column) => sql`${column}::text`.type((t) => t.text())),
+        UserId: t.name('user_id').integer().nullable(),
+        Bio: t.name('bio').text().nullable(),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: LocalUserTable, profile: LocalProfileTable },
+      );
+
+      const UserId = await db.user.get('Id').create(UserData);
+      const prevId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId });
+      const newId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, Bio: 'new' });
+
+      await local.user.find(UserId).update({
+        profile: { set: { Bio: 'new' } },
+      });
+
+      const prev = await db.profile.find(prevId);
+      expect(prev.UserId).toBe(null);
+
+      const profile = await db.profile.find(newId);
+      expect(profile.UserId).toBe(UserId);
+    });
+
+    it('should disconnect the previous record when the primary key name has a double quote', async () => {
+      const { defineTable } = createTableFactory({ schema: 'schema' });
+
+      const LocalUserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+      })).relations((user) => ({
+        profile: user('Id').hasOne(() => LocalProfileTable('UserId')),
+      }));
+
+      const LocalProfileTable = defineTable('profile', (t) => ({
+        'profile"Id': t.name('id').identity().primaryKey(),
+        UserId: t.name('user_id').integer().nullable(),
+        Bio: t.name('bio').text().nullable(),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: LocalUserTable, profile: LocalProfileTable },
+      );
+
+      const UserId = await db.user.get('Id').create(UserData);
+      const prevId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId });
+      const newId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, Bio: 'new' });
+
+      await local.user.find(UserId).update({
+        profile: { set: { Bio: 'new' } },
+      });
+
+      const prev = await db.profile.find(prevId);
+      expect(prev.UserId).toBe(null);
+
+      const profile = await db.profile.find(newId);
+      expect(profile.UserId).toBe(UserId);
+    });
+
+    it('should keep an already connected record when the table has no primary key', async () => {
+      const { defineTable } = createTableFactory({
+        schema: 'schema',
+        noPrimaryKey: true,
+      });
+
+      const LocalUserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+      })).relations((user) => ({
+        profile: user('Id').hasOne(() => LocalProfileTable('UserId')),
+      }));
+
+      const LocalProfileTable = defineTable('profile', (t) => ({
+        ProfileId: t.name('id').integer(),
+        UserId: t.name('user_id').integer().nullable(),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: LocalUserTable, profile: LocalProfileTable },
+      );
+
+      const UserId = await db.user.get('Id').create(UserData);
+      const ProfileId = await db.profile
+        .get('Id')
+        .create({ ...ProfileData, UserId });
+
+      await local.user.find(UserId).update({
+        profile: { set: { ProfileId } },
+      });
+
+      const profile = await db.profile.find(ProfileId);
+      expect(profile.UserId).toBe(UserId);
+    });
+
     it('should throw in batch update', async () => {
       expect(() =>
         db.user.where({ Id: { in: [1, 2, 3] } }).update({
@@ -338,6 +560,9 @@ describe('hasOne update', () => {
           [{ Id: profileId }],
           expect.any(Db),
         );
+
+        const profile = await db.profile.find(profileId);
+        expect(profile.UserId).toBe(UserId);
       });
 
       it('should invoke callbacks', async () => {

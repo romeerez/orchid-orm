@@ -21,6 +21,7 @@ import {
   PickQuerySelectableRelations,
   UpdateSelf,
   prepareSubQueryForSql,
+  quoteIdentifier,
 } from 'pqb/internal';
 import { Query } from 'pqb';
 import { HasOneNestedInsert } from '../has-one/has-one';
@@ -460,7 +461,7 @@ const getColumnKeyFromDbName = (query: Query, name: string) => {
 
 export const selectCteColumnsSql = (cteAs: string, columns: string[]) =>
   `(SELECT ${columns
-    .map((c) => `"${cteAs}"."${c}"`)
+    .map((c) => `"${cteAs}".${quoteIdentifier(c)}`)
     .join(', ')} FROM "${cteAs}")`;
 
 export const selectCteColumnSql = (cteAs: string, column: string) =>

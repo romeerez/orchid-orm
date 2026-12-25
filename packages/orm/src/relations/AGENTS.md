@@ -20,6 +20,11 @@ copy the alias, schema, and scopes of that query along with its conditions.
 Conditions can refer to the alias, which `chain` sets to the relation name, and
 `withSchema`, `scope`, and `unscope` change which records the query targets.
 
+Parts of a nested write that run in one statement must not change the same row:
+PostgreSQL applies only one of the changes, and doesn't guarantee which one.
+`after` hooks of the related table can change the order, so test such writes
+with and without them, and check the saved records as well as the hook calls.
+
 Test `orWhere` with a record of another parent that matches it, for reads and
 mutations, and check that the test fails without the marking. Test queries that
 select the records of another query on a `chain` query, a query with `as`,
