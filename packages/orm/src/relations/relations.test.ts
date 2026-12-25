@@ -699,6 +699,7 @@ describe('relations', () => {
     const UserTable = defineTable('user', (t) => ({
       Id: t.name('id').identity().primaryKey(),
       Name: t.name('name').text(),
+      Id2: t.name('password').text(),
     })).relations((user) => ({
       profile: user('Id').hasOne(() => ProfileTable('UserId')),
     }));
@@ -772,6 +773,38 @@ describe('relations', () => {
         .update({ profile: { update: { Bio: 'new' } } });
 
       expect(user).toEqual({ Name: UserData.Name, Id: 'new' });
+    });
+
+    it('should update a relation and select its value as `Id` together with the column `Id2`', async () => {
+      const user = await local.user
+        .find(userId)
+        .select('Id2', { Id: (q) => q.profile.get('Bio') })
+        .update({ profile: { update: { Bio: 'new' } } });
+
+      expect(user).toEqual({ Id2: UserData.Password, Id: 'new' });
+    });
+
+    it('should update a relation and select its value as `Id` when the primary key is `Id2` and `Id`', async () => {
+      const UserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity(),
+        Id2: t.name('password').text(),
+      }))
+        .primaryKey(['Id2', 'Id'])
+        .relations((user) => ({
+          profile: user('Id').hasOne(() => ProfileTable('UserId')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const user = await local.user
+        .findBy({ Id2: UserData.Password, Id: userId })
+        .select('Id2', { Id: (q) => q.profile.get('Bio') })
+        .update({ profile: { update: { Bio: 'new' } } });
+
+      expect(user).toEqual({ Id2: UserData.Password, Id: 'new' });
     });
   });
 

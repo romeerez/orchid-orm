@@ -7,11 +7,8 @@ import {
 import { _clone } from '../../basic-features/clone/clone';
 import { requirePrimaryKeys } from '../../query-columns/primary-keys';
 import { _unscope } from '../../extra-features/scope/scope';
-import { getFreeAlias, RecordString, RecordUnknown } from '../../../utils';
-import {
-  SelectAsValue,
-  SelectItem,
-} from '../../basic-features/select/select.sql';
+import { RecordUnknown, setFreeAlias } from '../../../utils';
+import { SelectAsValue } from '../../basic-features/select/select.sql';
 import { HookSet } from '../../extra-features/hooks/hook-sets';
 import { isSubQueryBeforeHook } from '../sub-query/sub-query-for-sql';
 import { maybeWrappedThen, ThenSavepointState } from '../../then/then';
@@ -34,7 +31,7 @@ export const loadMutativeQueriesSelectRelations = (
   sql: MutativeQueriesSelectRelationsSqlProp,
   result: unknown,
   savepointState?: ThenSavepointState,
-  renames?: RecordString,
+  renames?: Map<string, string>,
   hookSets?: HookSet[],
 ): Promise<void> | undefined =>
   sql.mutativeQueriesSelectRelationsState?.value
@@ -51,7 +48,7 @@ export const loadRelations = async (
   state: MutativeQueriesSelectRelationsSqlState,
   result: unknown,
   savepointState?: ThenSavepointState,
-  renames?: RecordString,
+  renames?: Map<string, string>,
   hookSets?: HookSet[],
 ): Promise<void> => {
   const q = state.query as Query;
@@ -91,26 +88,18 @@ export const loadRelations = async (
 
   const selectAs: SelectAsValue = { ...relationsSelect };
 
-  const select: SelectItem[] = [{ selectAs }];
-
   // the mutation result has primary keys parsed by column parsers,
   // while the cloned parsers can have a parser of a value selected under a primary key name
   const { parsers, defaultParsers } = selectQuery.q;
   if (parsers) selectQuery.q.parsers = { ...parsers };
 
   const relationKeyAliases = primaryKeys.map((key) => {
-    let as = key;
-    if (key in selectAs) {
-      as = getFreeAlias(selectAs, key);
-      selectAs[as] = key;
-    } else {
-      select.push(key);
-    }
+    const as = setFreeAlias(selectAs, key, key);
     setParserToQuery(selectQuery.q, as, defaultParsers?.[key]);
     return as;
   });
 
-  selectQuery.q.select = select;
+  selectQuery.q.select = [{ selectAs }];
 
   const relationsResult = (await maybeWrappedThen.call(
     selectQuery,
@@ -126,7 +115,9 @@ export const loadRelations = async (
       );
     });
     if (relationRow) {
-      Object.assign(row, relationRow);
+      for (const key in relationsSelect) {
+        row[key] = relationRow[key];
+      }
     }
   }
 
@@ -134,9 +125,7 @@ export const loadRelations = async (
   // no need to rename it because the relation was already loaded under the key name.
   if (renames) {
     for (const key in relationsSelect) {
-      if (key in renames) {
-        delete renames[key];
-      }
+      renames.delete(key);
     }
   }
 };
