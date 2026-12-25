@@ -1,5 +1,17 @@
 # pqb
 
+## 0.73.59
+
+### Patch Changes
+
+- ad51bb94: Fix `date` columns returned with a time, and errors when reading `null` or nested dates and timestamps, with the Bun adapter (#953)
+- 98505c21: Call `before` hooks of deeply nested sub-queries with the query of their own table, so `set` no longer sets values in the wrong table (#996)
+- 334bf00f: Fix `updateMany`, `updateManyOptional`, and `joinData` failing for enum and array columns (#950)
+- 12dad519: Fix `updateMany` saving values to the wrong columns when records have a different order of keys (#1098)
+- d7c46bc7: Fix when hooks of sub-queries run and which values they get in `upsert`, `orCreate`, `queryRelated`, and queries that select a relation (#997, #998, #1013, #1014, #1086), and fix invalid SQL of hooks with `createOneFrom`, `createManyFrom`, `selectSql`, and more than 50 sub-queries or columns (#999, #1000, #1061, #1062, #1080, #1081). Fix repeated runs of `create` and `update` queries that select a relation (#1095), and of prepared `orCreate` and `upsert` (#1027)
+- b3113682: Fix `create` swapping values of columns with a runtime `default` and columns set by `setOnCreate` or a `before` hook (#964)
+- 725304ad: Fix `$transaction` inside `$withOptions` running its queries outside of the transaction (#803)
+
 ## 0.73.58
 
 ### Patch Changes
