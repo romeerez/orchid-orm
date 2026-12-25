@@ -10,10 +10,13 @@ import {
   useTestDatabase,
   testAdapterName,
   testDefaultColumnTypes,
+  db,
+  UserData,
 } from 'test-utils';
 import { z } from 'zod/v4';
 import { Column } from '../column';
 import { ColumnToCodeCtx } from '../code';
+import { Expression } from '../../query/expressions/expression';
 import { PostgresInterval } from '../../adapters/driver-adapter-shared';
 
 const ctx: ColumnToCodeCtx = {
@@ -33,6 +36,17 @@ const testTimestampInput = (column: Column.Pick.Data) => {
   expect(column.data.encode?.(date) as Date).toBe(date);
 };
 
+// a nested select returns the value as part of a JSON object
+const selectNested = async (value: Expression) => {
+  await db.user.create(UserData);
+
+  const { nested } = await db.user.take().select({
+    nested: () => db.user.take().select({ value: () => value }),
+  });
+
+  return nested.value;
+};
+
 describe('date time columns', () => {
   useTestDatabase();
 
@@ -44,13 +58,40 @@ describe('date time columns', () => {
         ),
       );
 
-      if (testAdapterName === 'bun') {
-        expect(result).toBe('1999-01-08T00:00:00.000Z');
-      } else {
-        expect(result).toBe('1999-01-08');
-      }
+      expect(result).toBe('1999-01-08');
 
       assertType<typeof result, string>();
+    });
+
+    it('should output the same string in a nested select', async () => {
+      const result = await selectNested(
+        testDb.sql`'1999-01-08'::date`.type(() =>
+          testDefaultColumnTypes.date(),
+        ),
+      );
+
+      expect(result).toBe('1999-01-08');
+    });
+
+    it('should output null', async () => {
+      const value = testDb.sql`null::date`.type(() =>
+        testDefaultColumnTypes.date().nullable(),
+      );
+
+      expect(await testDb.get(value)).toBe(null);
+      expect(await selectNested(value)).toBe(null);
+    });
+
+    it('should output a year of more than 4 digits', async () => {
+      const result = await testDb.get(
+        testDb.sql`'12026-01-02'::date`.type(() =>
+          testDefaultColumnTypes.date(),
+        ),
+      );
+
+      expect(result).toBe(
+        testAdapterName === 'bun' ? '+012026-01-02' : '12026-01-02',
+      );
     });
 
     it('should encode number, but not encode string and date', () => {
@@ -102,6 +143,16 @@ describe('date time columns', () => {
       }
 
       assertType<typeof result, string>();
+    });
+
+    it('should output string in a nested select', async () => {
+      const result = await selectNested(
+        testDb.sql`'1999-01-08 04:05:06'::timestamp`.type(() =>
+          testDefaultColumnTypes.timestampNoTZ(),
+        ),
+      );
+
+      expect(result).toBe('1999-01-08T04:05:06');
     });
 
     it('should encode number, but not encode string and Date', () => {
@@ -165,6 +216,31 @@ describe('date time columns', () => {
       }
 
       assertType<typeof result, string>();
+    });
+
+    it('should output string in a nested select', async () => {
+      const result = await selectNested(
+        testDb.sql`'1999-01-08 04:05:06 +0'::timestamptz`.type(() =>
+          testDefaultColumnTypes.timestamp(),
+        ),
+      );
+
+      // the offset depends on the time zone of the database
+      const json = await testDb.get(
+        testDb.sql`to_json('1999-01-08 04:05:06 +0'::timestamptz) #>> '{}'`.type(
+          () => testDefaultColumnTypes.text(),
+        ),
+      );
+      expect(result).toBe(json);
+    });
+
+    it('should output null', async () => {
+      const value = testDb.sql`null::timestamptz`.type(() =>
+        testDefaultColumnTypes.timestamp().nullable(),
+      );
+
+      expect(await testDb.get(value)).toBe(null);
+      expect(await selectNested(value)).toBe(null);
     });
 
     it('should encode number, but not encode string and Date', () => {

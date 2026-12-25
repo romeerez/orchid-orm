@@ -10,7 +10,15 @@ import { setColumnDefaultParse } from '../column.utils';
 
 export type DateColumnInput = string | number | Date;
 
-const dateToString = (value: Date): string => value.toISOString();
+// Bun returns a `Date`, but in nested JSON the value is a string
+const parseToDateTimeString = (value: Date | string | null): string | null =>
+  value === null || typeof value === 'string' ? value : value.toISOString();
+
+// Cut `T00:00:00.000Z` from the end, because the year can have more than 4 digits
+const parseToDateString = (value: Date | string | null): string | null =>
+  value === null || typeof value === 'string'
+    ? value
+    : value.toISOString().slice(0, -14);
 
 // encode string, number, or Date to a Date object,
 const dateTimeEncode = (value: DateColumnInput) => {
@@ -61,6 +69,7 @@ export abstract class DateBaseColumn<
   constructor(
     schema: Schema,
     public dateParsedByDriver?: boolean,
+    parse = parseToDateTimeString,
   ) {
     super(
       schema,
@@ -69,7 +78,9 @@ export abstract class DateBaseColumn<
       schema.stringNumberDate() as never,
     );
     if (dateParsedByDriver) {
-      this._parse = dateToString as never;
+      // With `setColumnDefaultParse`, reading `infinity` from a column
+      // with `parseNull` would throw. See #1078.
+      this._parse = parse as never;
     }
     this.asNumber = schema.dateAsNumber;
     this.asDate = schema.dateAsDate;
@@ -82,6 +93,11 @@ export class DateColumn<
   Schema extends ColumnSchemaConfig,
 > extends DateBaseColumn<Schema> {
   dataType = 'date' as const;
+
+  constructor(schema: Schema, dateParsedByDriver?: boolean) {
+    super(schema, dateParsedByDriver, parseToDateString);
+  }
+
   toCode(ctx: ColumnToCodeCtx, key: string): Code {
     return columnCode(
       this,
