@@ -334,27 +334,30 @@ export class QueryTransaction {
    */
   transaction<Result>(
     this: PickQueryQAndInternal,
-    cb: () => Promise<Result>,
+    cb: () => PromiseLike<Result>,
   ): Promise<Result>;
   transaction<Result>(
     this: PickQueryQAndInternal,
     options: IsolationLevel | TransactionOptions,
-    cb: () => Promise<Result>,
+    cb: () => PromiseLike<Result>,
   ): Promise<Result>;
   async transaction<Result>(
     this: PickQueryQAndInternal,
-    cbOrOptions: IsolationLevel | TransactionOptions | (() => Promise<Result>),
-    cb?: () => Promise<Result>,
+    cbOrOptions:
+      | IsolationLevel
+      | TransactionOptions
+      | (() => PromiseLike<Result>),
+    cb?: () => PromiseLike<Result>,
   ): Promise<Result> {
     let options: TransactionOptions;
-    let fn: () => Promise<Result>;
+    let fn: () => PromiseLike<Result>;
     if (typeof cbOrOptions === 'function') {
       options = emptyObject as TransactionOptions;
       fn = cbOrOptions;
     } else {
       options =
         typeof cbOrOptions === 'object' ? cbOrOptions : { level: cbOrOptions };
-      fn = cb as () => Promise<Result>;
+      fn = cb as () => PromiseLike<Result>;
     }
 
     let opts = processStorageOptions(this, undefined, options);
