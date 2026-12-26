@@ -12,6 +12,7 @@ import {
   TableDataMethods,
   tableDataMethods,
   ArrayColumn,
+  VarCharColumn,
   deepCompare,
   EmptyObject,
   NonUniqDataItem,
@@ -1444,13 +1445,25 @@ const handleTableItemChange = (
             : quoteCustomType(schema, to.type)
           : to.type;
 
-      const using = item.using?.usingUp
-        ? ` USING ${item.using.usingUp.toSQL({ values })}`
-        : to.column instanceof EnumColumn
-          ? ` USING "${name}"::text::${type}`
-          : to.column instanceof ArrayColumn
-            ? ` USING "${name}"::text[]::${type}`
-            : '';
+      let using = '';
+      if (item.using?.usingUp) {
+        using = ` USING ${item.using.usingUp.toSQL({ values })}`;
+      } else if (to.column instanceof EnumColumn) {
+        using = ` USING "${name}"::text::${type}`;
+      } else if (to.column instanceof ArrayColumn) {
+        using = ` USING "${name}"::text[]`;
+        const targetItem = to.column.data.item;
+        // An explicit cast to varchar(n) truncates strings. Let PostgreSQL
+        // assign the text array to the target type to enforce the length.
+        if (
+          !(
+            targetItem instanceof VarCharColumn &&
+            targetItem.data.maxChars !== undefined
+          )
+        ) {
+          using += `::${type}`;
+        }
+      }
 
       alterTable.push(
         `ALTER COLUMN "${name}" TYPE ${type}${
