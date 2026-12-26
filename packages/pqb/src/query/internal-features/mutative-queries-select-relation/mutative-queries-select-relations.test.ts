@@ -1172,6 +1172,27 @@ describe('mutative queries select relations', () => {
         expect(await local.profile.pluck('id')).toEqual([otherId]);
       });
     });
+
+    it('should delete only the found record when a `join` has raw SQL with `OR`', async () => {
+      const UserId = await db.user.get('Id').create(UserData);
+      const [Id, otherId] = await db.post
+        .pluck('Id')
+        .insertMany(
+          [1, 2].map(() => ({ ...PostData, UserId, Title: UserData.UserKey })),
+        );
+
+      const res = await db.post
+        .join(
+          db.user.as('owner'),
+          sql`"owner"."id" = "Post"."user_id" OR "owner"."name" = 'other'`,
+        )
+        .find(Id)
+        .select('Id', { user: (q) => q.user.select('Name') })
+        .delete();
+
+      expect(res).toEqual({ Id, user: { Name: UserData.Name } });
+      expect(await db.post.pluck('Id')).toEqual([otherId]);
+    });
   });
 
   describe('running one query object several times', () => {
