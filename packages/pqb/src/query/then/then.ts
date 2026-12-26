@@ -564,7 +564,7 @@ const then = async (
       }
 
       if (query.selectedComputeds) {
-        const promise = processComputedResult(query, result);
+        const promise = processComputedResult(query, result, renames);
         if (promise) await promise;
       }
     }
@@ -791,7 +791,7 @@ const then = async (
        * The second query loads data and performs batchParsers.
        */
       //
-      parseBatch(q, queryResult!);
+      parseBatch(q, queryResult!, renames);
 
     if (promise) {
       await promise;
@@ -1124,12 +1124,22 @@ export const handleResult: HandleResult = (
   }
 };
 
-const parseBatch = (q: Query, queryResult: QueryResult): MaybePromise<void> => {
+const parseBatch = (
+  q: Query,
+  queryResult: QueryResult,
+  renames: Map<string, string> | undefined,
+): MaybePromise<void> => {
   let promises: Promise<void>[] | undefined;
 
   if (q.q.batchParsers) {
     for (const parser of q.q.batchParsers) {
-      const res = parser.fn(parser.path, queryResult);
+      let { path } = parser;
+
+      // the value is moved to another name while the hooks have the column under this one
+      const as = renames?.get(path[0].key);
+      if (as) path = [{ ...path[0], key: as }, ...path.slice(1)];
+
+      const res = parser.fn(path, queryResult);
       if (res) (promises ??= []).push(res);
     }
   }

@@ -744,6 +744,14 @@ export const makeReturningSql = (
   ) {
     tempSelect = new Map(q.q.hookSelect);
 
+    if (hookPurpose === 'Delete') {
+      // Building SQL saves names of loaded columns to these objects.
+      // Clones of the query, such as the CTE that loads relations, share them, and can use other names.
+      for (const [column, { select, onAs }] of tempSelect) {
+        tempSelect.set(column, { select, onAs });
+      }
+    }
+
     if (hookSelect) {
       for (const column of hookSelect) {
         if (!tempSelect.has(column)) {

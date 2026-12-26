@@ -180,11 +180,17 @@ export const applyComputedColumns = (
   ).computeBatchAtRuntime = undefined;
 };
 
-export const processComputedResult = (query: QueryData, result: unknown) => {
+export const processComputedResult = (
+  query: QueryData,
+  result: unknown,
+  renames: Map<string, string> | undefined,
+) => {
   let promises: Promise<void>[] | undefined;
 
-  for (const key in query.selectedComputeds) {
-    const computed = query.selectedComputeds[key];
+  for (const computedKey in query.selectedComputeds) {
+    const computed = query.selectedComputeds[computedKey];
+    // keep the column with the same name for hooks and other computed columns
+    const key = renames?.get(computedKey) ?? computedKey;
     if (computed.kind === 'one') {
       for (const record of result as RecordUnknown[]) {
         record[key] = computed.fn(record);
@@ -192,11 +198,11 @@ export const processComputedResult = (query: QueryData, result: unknown) => {
     } else {
       const res = computed.fn(result);
       if (Array.isArray(res)) {
-        saveBatchComputed(key, result, res);
+        saveBatchComputed(key, result, res, undefined, computedKey);
       } else {
         (promises ??= []).push(
           (res as Promise<unknown[]>).then((res) =>
-            saveBatchComputed(key, result, res),
+            saveBatchComputed(key, result, res, undefined, computedKey),
           ),
         );
       }
@@ -285,12 +291,13 @@ const saveBatchComputed = (
   result: unknown,
   res: unknown[],
   blanks?: Set<number>,
+  computedKey = key,
 ) => {
   const len = (result as unknown[]).length;
   const actual = res.length + (blanks?.size || 0);
   if (len !== actual) {
     throw new Error(
-      `Incorrect length of batch computed result for column ${key}. Expected ${len}, received ${actual}.`,
+      `Incorrect length of batch computed result for column ${computedKey}. Expected ${len}, received ${actual}.`,
     );
   }
 

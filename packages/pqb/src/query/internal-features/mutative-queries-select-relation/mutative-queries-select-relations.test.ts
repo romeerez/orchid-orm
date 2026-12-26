@@ -931,6 +931,247 @@ describe('mutative queries select relations', () => {
         expect(all.length).toBe(1);
       });
     });
+
+    describe('when hooks or computed columns require additional columns', () => {
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.name('user_id_no_fkey').integer().nullable(),
+        bio: t
+          .text()
+          .nullable()
+          .parse((bio) => `parsed ${bio}`),
+      }));
+
+      const UserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        name2: t.name('picture').text().nullable(),
+        password: t.text().select(false),
+      }))
+        .computed((q) => ({
+          label: q.computeAtRuntime(['name'], (user) => `label ${user.name}`),
+          password2: q.computeAtRuntime(['name'], (user) => user.name),
+        }))
+        .relations((user) => ({
+          profile: user('id').hasOne(() => ProfileTable('userId')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const userData = {
+        name: 'name',
+        name2: 'name2',
+        password: 'password',
+        profile: { create: { bio: 'bio' } },
+      };
+
+      const profile = { bio: 'parsed bio' };
+
+      const afterDelete = jest.fn();
+      beforeEach(() => afterDelete.mockReset());
+
+      it('should return only the selected columns', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const res = await local.user
+          .afterDelete(['name', 'password'], (data) => afterDelete(data))
+          .find(id)
+          .select('id', { profile: (q) => q.profile.select('bio') })
+          .delete();
+
+        expect(res).toEqual({ id, profile });
+        expect(afterDelete.mock.calls).toEqual([
+          [[expect.objectContaining({ name: 'name', password: 'password' })]],
+        ]);
+      });
+
+      it('should select another column under the name of the required column', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const res = await local.user
+          .afterDelete(['password'], (data) => afterDelete(data))
+          .find(id)
+          .select('password2', {
+            password: 'name',
+            profile: (q) => q.profile.select('bio'),
+          })
+          .delete();
+
+        expect(res).toEqual({ password: 'name', password2: 'name', profile });
+        expect(afterDelete.mock.calls).toEqual([
+          [[expect.objectContaining({ password: 'password' })]],
+        ]);
+      });
+
+      it('should select a relation under the name of the required column', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const res = await local.user
+          .afterDelete(['name'], (data) => afterDelete(data))
+          .find(id)
+          .select({ name: (q) => q.profile.select('bio') })
+          .delete();
+
+        expect(res).toEqual({ name: profile });
+        expect(afterDelete.mock.calls).toEqual([
+          [[expect.objectContaining({ name: 'name' })]],
+        ]);
+      });
+
+      it('should select a computed column under the name of the required column', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const res = await local.user
+          .afterDelete(['password'], (data) => afterDelete(data))
+          .find(id)
+          .select({
+            password: 'label',
+            profile: (q) => q.profile.select('bio'),
+          })
+          .delete();
+
+        expect(res).toEqual({ password: 'label name', profile });
+        expect(afterDelete.mock.calls).toEqual([
+          [[expect.objectContaining({ password: 'password' })]],
+        ]);
+      });
+
+      it('should select a computed column that depends on a column whose name is taken', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const res = await local.user
+          .afterDelete(['name2'], (data) => afterDelete(data))
+          .find(id)
+          .select('label', {
+            name: 'id',
+            profile: (q) => q.profile.select('bio'),
+          })
+          .delete();
+
+        expect(res).toEqual({ label: 'label name', name: id, profile });
+        expect(afterDelete.mock.calls).toEqual([
+          [[expect.objectContaining({ name2: 'name2' })]],
+        ]);
+      });
+
+      it('should select a computed column after a similar query selects another column under the name of its dependency', async () => {
+        const id = await local.user.get('id').insert(userData);
+
+        const users = local.user.find(id).select('label', {
+          profile: (q) => q.profile.select('bio'),
+        });
+
+        expect(await users.select({ name: 'id' })).toEqual({
+          label: 'label name',
+          name: id,
+          profile,
+        });
+        expect(await users.delete()).toEqual({ label: 'label name', profile });
+      });
+    });
+
+    describe('when another record has the primary key equal to a column of the deleted record', () => {
+      const UserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        password: t.text(),
+      })).computed((q) => ({
+        url: q.computeAtRuntime(['id'], (user) => `/users/${user.id}`),
+      }));
+
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.name('user_id_no_fkey').integer(),
+      }))
+        .computed((q) => ({
+          url: q.computeAtRuntime(
+            ['id'],
+            (profile) => `/profiles/${profile.id}`,
+          ),
+        }))
+        .relations((profile) => ({
+          user: profile('userId').belongsTo(() => UserTable('id')),
+          owner: profile('userId').belongsTo(() => UserTable('id')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const user = { name: 'name' };
+
+      const createProfiles = async () => {
+        const userId = await local.user
+          .get('id')
+          .create({ name: 'name', password: 'password' });
+
+        const otherId = userId;
+        const id = userId + 1;
+        await local.profile.insertMany([
+          { id, userId },
+          { id: otherId, userId },
+        ]);
+
+        return { id, userId, otherId };
+      };
+
+      it('should delete the found record after a similar query selects the primary key under the name of that column', async () => {
+        const { id, userId, otherId } = await createProfiles();
+
+        const profiles = local.profile.select('url', {
+          user: (q) => q.user.select('name'),
+        });
+
+        await profiles.select({ userId: 'id' });
+
+        const res = await profiles.find(id).select('userId').delete();
+
+        expect(res).toEqual({ url: `/profiles/${id}`, userId, user });
+        expect(await local.profile.pluck('id')).toEqual([otherId]);
+      });
+
+      it('should delete the found record after building SQL of several similar queries that select the primary key under other names', async () => {
+        const { id, userId, otherId } = await createProfiles();
+
+        const profiles = local.profile.select('url', {
+          user: (q) => q.user.select('name'),
+        });
+
+        profiles.select({ userId: 'id' }).toSQL();
+        profiles.find(otherId).select({ profileId: 'id' }).delete().toSQL();
+
+        const res = await profiles
+          .find(id)
+          .select('id', 'userId', { profileId: 'id' })
+          .delete();
+
+        expect(res).toEqual({
+          id,
+          userId,
+          profileId: id,
+          url: `/profiles/${id}`,
+          user,
+        });
+        expect(await local.profile.pluck('id')).toEqual([otherId]);
+      });
+
+      it('should delete the found record when selecting a computed column of a joined table that depends on its primary key', async () => {
+        const { id, userId, otherId } = await createProfiles();
+
+        const res = await local.profile
+          .join('owner')
+          .find(id)
+          .select('id', 'owner.url', { user: (q) => q.user.select('name') })
+          .delete();
+
+        expect(res).toEqual({ id, url: `/users/${userId}`, user });
+        expect(await local.profile.pluck('id')).toEqual([otherId]);
+      });
+    });
   });
 
   describe('running one query object several times', () => {
@@ -1177,7 +1418,7 @@ describe('mutative queries select relations', () => {
           Id: (q) => q.profileNoFkey.get('Bio'),
         });
 
-      expect(res.Id).toBe(ProfileData.Bio);
+      expect(res).toEqual({ Id: ProfileData.Bio });
     });
 
     describe('in a batch', () => {

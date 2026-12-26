@@ -78,8 +78,13 @@ export const _addToHookSelect = (
   const { q } = query as Query;
   const map: HookSelect = (q.hookSelect = new Map(q.hookSelect));
   for (const key of selects) {
-    const item = map.get(key) || { select: key };
-    map.set(key, notLoaded ? { ...item, notLoaded } : item);
+    if (notLoaded) {
+      // Don't reuse the existing item: it can have a name from another query,
+      // or select a column of a joined table.
+      map.set(key, { select: key, notLoaded });
+    } else if (!map.has(key)) {
+      map.set(key, { select: key });
+    }
   }
 };
 
