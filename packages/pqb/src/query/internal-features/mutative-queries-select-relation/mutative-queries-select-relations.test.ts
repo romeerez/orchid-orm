@@ -2,6 +2,7 @@ import {
   ChatData,
   db,
   defineTable,
+  expectSql,
   MessageData,
   PostData,
   ProfileData,
@@ -1170,6 +1171,387 @@ describe('mutative queries select relations', () => {
 
         expect(res).toEqual({ id, url: `/users/${userId}`, user });
         expect(await local.profile.pluck('id')).toEqual([otherId]);
+      });
+    });
+
+    describe('when `selectSql` returns the same primary key for several records', () => {
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        groupId: t.name('user_id_no_fkey').integer(),
+      })).relations((profile) => ({
+        users: profile('groupId').hasMany(() => UserTable('groupId')),
+      }));
+
+      const UserTable = defineTable('user', (t) => ({
+        id: t
+          .name('name')
+          .text()
+          .primaryKey()
+          .selectSql((column) => sql`lower(${column})`)
+          .parse((id) => `parsed ${id}`),
+        groupId: t.name('age').integer().nullable(),
+        password: t.text().default(() => 'password'),
+      }))
+        .computed((q) => ({
+          url: q.computeAtRuntime(['id'], (user) => `/users/${user.id}`),
+        }))
+        .relations((user) => ({
+          profile: user('groupId').belongsTo(() => ProfileTable('groupId')),
+        }));
+
+      const MemberTable = defineTable('member', { nameInDb: 'user' }, (t) => ({
+        id: t
+          .name('name')
+          .text()
+          .selectSql((column) => sql`lower(${column})`),
+        code: t.name('user_key').text(),
+        groupId: t.name('age').integer().nullable(),
+        password: t.text().default(() => 'password'),
+      }))
+        .primaryKey(['id', 'code'])
+        .relations((member) => ({
+          profile: member('groupId').belongsTo(() => ProfileTable('groupId')),
+        }));
+
+      const GuestTable = defineTable('guest', { nameInDb: 'user' }, (t) => ({
+        id: t
+          .name('name')
+          .text()
+          .selectSql((column) => sql`lower(${column})`),
+        code: t
+          .name('user_key')
+          .text()
+          .selectSql((column) => sql`replace(${column}, ${'1'}, ${'2'})`),
+        groupId: t.name('age').integer().nullable(),
+        password: t.text().default(() => 'password'),
+      }))
+        .primaryKey(['id', 'code'])
+        .relations((guest) => ({
+          profile: guest('groupId').belongsTo(() => ProfileTable('groupId')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        {
+          user: UserTable,
+          member: MemberTable,
+          guest: GuestTable,
+          profile: ProfileTable,
+        },
+      );
+
+      const profile = { groupId: 1 };
+
+      const getNames = () => db.user.pluck('Name');
+
+      beforeEach(async () => {
+        await local.profile.insertMany([{ groupId: 1 }, { groupId: 2 }]);
+      });
+
+      describe('single primary key', () => {
+        beforeEach(async () => {
+          await local.user.insertMany([
+            { id: 'ABC', groupId: 1 },
+            { id: 'abc', groupId: 2 },
+          ]);
+        });
+
+        it('should delete only the found record when the key is not selected', async () => {
+          const q = local.user
+            .find('ABC')
+            .select({ profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expectSql(
+            q.toSQL(),
+            `
+              WITH "q" AS (
+                SELECT
+                  row_to_json("profile".*) "profile",
+                  (lower("user"."name")) "id",
+                  "user"."name" "#pk"
+                FROM "schema"."user"
+                LEFT JOIN LATERAL (
+                  SELECT "profile"."user_id_no_fkey" "groupId"
+                  FROM "schema"."profile"
+                  WHERE "profile"."user_id_no_fkey" = "user"."age"
+                ) "profile" ON true
+                WHERE "user"."name" = $1
+                LIMIT 1
+              )
+              DELETE FROM "schema"."user"
+              USING "q"
+              WHERE "q"."#pk" = "user"."name"
+              RETURNING q."profile"
+            `,
+            ['ABC'],
+          );
+
+          expect(await q).toEqual({ profile });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the found record when the key is selected', async () => {
+          const res = await local.user
+            .find('ABC')
+            .select('id', { profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual({ id: 'parsed abc', profile });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the found record when the key is selected under another name', async () => {
+          const res = await local.user
+            .find('ABC')
+            .select({
+              userId: 'id',
+              profile: (q) => q.profile.select('groupId'),
+            })
+            .delete();
+
+          expect(res).toEqual({ userId: 'parsed abc', profile });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the found record of an aliased table when other columns are selected as `id` and `#pk`', async () => {
+          const res = await local.user
+            .as('u')
+            .find('ABC')
+            .select({
+              id: 'password',
+              '#pk': 'groupId',
+              profile: (q) => q.profile.select('groupId'),
+            })
+            .delete();
+
+          expect(res).toEqual({ id: 'password', '#pk': 1, profile });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the found record when selecting whether a relation exists', async () => {
+          const res = await local.user
+            .find('ABC')
+            .select({ hasProfile: (q) => q.profile.exists() })
+            .delete();
+
+          expect(res).toEqual({ hasProfile: true });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should pass the selected value of the key to `afterDelete`', async () => {
+          const afterDelete = jest.fn();
+
+          const res = await local.user
+            .afterDelete(['id'], (data) => afterDelete(data))
+            .find('ABC')
+            .select({ profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual({ profile });
+          expect(afterDelete.mock.calls).toEqual([
+            [[{ id: 'parsed abc', profile }]],
+          ]);
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the related record in `queryRelated`', async () => {
+          const res = await local.profile
+            .queryRelated('users', { groupId: 1 })
+            .select({ profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual([{ profile }]);
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the found record in a sub-query', async () => {
+          const res = await local.profile.where({ groupId: 1 }).select({
+            deleted: () =>
+              local.user
+                .find('ABC')
+                .select('id', 'url', {
+                  '#pk': 'groupId',
+                  profile: (q) => q.profile.select('groupId'),
+                })
+                .delete(),
+          });
+
+          expect(res).toEqual([
+            {
+              deleted: {
+                id: 'parsed abc',
+                url: '/users/parsed abc',
+                '#pk': 1,
+                profile,
+              },
+            },
+          ]);
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the requested page of `distinct` values', async () => {
+          await local.user.insertMany([
+            { id: 'Abc', groupId: 1 },
+            { id: 'other', groupId: 1 },
+          ]);
+
+          const res = await local.user
+            .all()
+            .select({
+              userId: 'id',
+              groupId: (q) => q.profile.get('groupId'),
+            })
+            .distinct()
+            .order('userId')
+            .offset(2)
+            .limit(1)
+            .delete();
+
+          expect(res).toEqual([{ userId: 'parsed other', groupId: 1 }]);
+          expect((await getNames()).sort()).toEqual(['ABC', 'Abc', 'abc']);
+        });
+
+        it('should delete only the found record with `distinct` by a column', async () => {
+          const res = await local.user
+            .find('ABC')
+            .distinct('id')
+            .select({ profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual({ profile });
+          expect(await getNames()).toEqual(['abc']);
+        });
+
+        it('should delete only the records of `unionAll`', async () => {
+          await local.user.insertMany([
+            { id: 'first', groupId: 1 },
+            { id: 'second', groupId: 1 },
+          ]);
+
+          const getUser = (id: string) =>
+            local.user
+              .where({ id })
+              .select('id', { profile: (q) => q.profile.select('groupId') });
+
+          const res = await getUser('first')
+            .unionAll(getUser('second'))
+            .all()
+            .select({ profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual([{ profile }, { profile }]);
+          expect((await getNames()).sort()).toEqual(['ABC', 'abc']);
+        });
+      });
+
+      describe('composite primary key', () => {
+        const getKeys = () =>
+          db.user.order('UserKey').select('Name', 'UserKey');
+
+        it('should delete only the found record when one column has `selectSql`', async () => {
+          await local.member.insertMany([
+            { id: 'ABC', code: '1', groupId: 1 },
+            { id: 'ABC', code: '2', groupId: 1 },
+            { id: 'abc', code: '1', groupId: 1 },
+          ]);
+
+          const res = await local.member
+            .findBy({ id: 'ABC', code: '1' })
+            .select('id', { profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expect(res).toEqual({ id: 'abc', profile });
+          expect(await getKeys()).toEqual([
+            { Name: 'abc', UserKey: '1' },
+            { Name: 'ABC', UserKey: '2' },
+          ]);
+        });
+
+        describe('when another column is selected under the name of a key column', () => {
+          beforeEach(async () => {
+            await local.member.insertMany([
+              { id: 'ABC', code: '1', groupId: 1, password: '2' },
+              { id: 'ABC', code: '2', groupId: 1, password: '3' },
+            ]);
+          });
+
+          const deleteMember = () =>
+            local.member
+              .where({ id: 'ABC', code: '1' })
+              .select({
+                code: 'password',
+                groupId: (q) => q.profile.getOptional('groupId'),
+              })
+              .delete();
+
+          const deleted = [{ code: '2', groupId: 1 }];
+          const remaining = [{ Name: 'ABC', UserKey: '2' }];
+
+          it('should delete only the found record in a sub-query', async () => {
+            const res = await local.profile
+              .where({ groupId: 1 })
+              .select({ deleted: () => deleteMember() });
+
+            expect(res).toEqual([{ deleted }]);
+            expect(await getKeys()).toEqual(remaining);
+          });
+
+          it('should delete only the found record with `json`', async () => {
+            await deleteMember().json();
+
+            expect(await getKeys()).toEqual(remaining);
+          });
+        });
+
+        it('should delete only the found record when both columns have `selectSql`, one of them with parameters', async () => {
+          await local.guest.insertMany([
+            { id: 'ABC', code: '1', groupId: 1 },
+            { id: 'ABC', code: '2', groupId: 1 },
+            { id: 'abc', code: '1', groupId: 1 },
+          ]);
+
+          const q = local.guest
+            .findBy({ id: 'ABC', code: '1' })
+            .select('code', { profile: (q) => q.profile.select('groupId') })
+            .delete();
+
+          expectSql(
+            q.toSQL(),
+            `
+              WITH "q" AS (
+                SELECT
+                  (replace("guest"."user_key", $3, $4)) "code",
+                  row_to_json("profile".*) "profile",
+                  (lower("guest"."name")) "id",
+                  "guest"."name" "#pk",
+                  "guest"."user_key" "#pk_"
+                FROM "schema"."user" "guest"
+                LEFT JOIN LATERAL (
+                  SELECT "profile"."user_id_no_fkey" "groupId"
+                  FROM "schema"."profile"
+                  WHERE "profile"."user_id_no_fkey" = "guest"."age"
+                ) "profile" ON true
+                WHERE "guest"."name" = $5 AND "guest"."user_key" = $6
+                LIMIT 1
+              )
+              DELETE FROM "schema"."user" "guest"
+              USING "q"
+              WHERE "q"."#pk" = "guest"."name"
+                AND "q"."#pk_" = "guest"."user_key"
+              RETURNING
+                (replace("guest"."user_key", $1, $2)) "code",
+                q."profile"
+            `,
+            ['1', '2', '1', '2', 'ABC', '1'],
+          );
+
+          expect(await q).toEqual({ code: '2', profile });
+          expect(await getKeys()).toEqual([
+            { Name: 'abc', UserKey: '1' },
+            { Name: 'ABC', UserKey: '2' },
+          ]);
+        });
       });
     });
 

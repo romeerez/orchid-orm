@@ -9,13 +9,16 @@ import { requirePrimaryKeys } from '../../query-columns/primary-keys';
 import {
   _addToHookSelect,
   HookSelect,
-  HookSelectValue,
 } from '../../basic-features/select/hook-select';
 import { moveQueryToCte } from '../../basic-features/cte/move-mutative-query-to-cte-base.sql';
 import { ensureCTECount } from '../../extra-features/hooks/hooks.sql';
 import { JoinItem } from '../../basic-features/join/join.sql';
 import { getQueryAs } from '../../basic-features/as/as';
 import { WhereCheck } from '../../basic-features/where/where.sql';
+import { Expression } from '../../expressions/expression';
+import { RawSql } from '../../expressions/raw-sql';
+import { Column } from '../../../columns/column';
+import { quoteIdentifier } from '../../../utils';
 
 export interface MutativeQueriesSelectRelationsQueryData {
   selectRelation?: true;
@@ -60,6 +63,23 @@ export const handleInsertAndUpdateSelectRelationsSqlState = (
   }
 };
 
+// `orderSql` can refer to any column by its name. Only the beginning is compared,
+// because a number is added to the end of a name that is also selected.
+const hasColumnStartingWith = (
+  shapes: Record<string, Column.QueryColumns> | undefined,
+  start: string,
+): boolean => {
+  for (const as in shapes) {
+    const shape = shapes[as];
+    for (const key in shape) {
+      // `exists` and raw SQL without a type have no column
+      const name = (shape[key] as Column | undefined)?.data?.name;
+      if (key.startsWith(start) || name?.startsWith(start)) return true;
+    }
+  }
+  return false;
+};
+
 export const handleDeleteSelectRelationsSqlState = (
   ctx: ToSQLCtx,
   query: ToSQLQuery,
@@ -87,6 +107,49 @@ export const handleDeleteSelectRelationsSqlState = (
 
   _addToHookSelect(selectPrimaryKeysQuery, primaryKeys, true);
 
+  const hookSelect = selectPrimaryKeysQuery.q.hookSelect as HookSelect;
+  const queryAs = getQueryAs(query);
+
+  // `selectSql` can return the same value for several records,
+  // so select and compare the stored values of the key. The value of `selectSql`
+  // stays selected, because `orderSql` can refer to it.
+  // Except for `distinct()` and `group`, where an added column changes the result
+  // or fails, and `union`, `from`, and `with` that has the name of the table,
+  // where the stored values can be unavailable.
+  const { q } = selectPrimaryKeysQuery;
+  const matchStored =
+    !(q.distinct?.length === 0 || q.group || q.union || q.from) &&
+    !ctx.topCtx.q?.withShapes?.[q.nameInDb || (query.table as string)] &&
+    primaryKeys.some((key) => (query.shape[key] as Column).data.selectSql);
+
+  // keys of `hookSelect`, and what `delete` compares them with
+  const matchKeys = primaryKeys.map((key): [string, string | Expression] => {
+    if (!matchStored) return [key, `${queryAs}.${key}`];
+
+    let name = '#pk';
+    while (
+      hookSelect.has(name) ||
+      hasColumnStartingWith({ [queryAs]: query.shape }, name) ||
+      hasColumnStartingWith(q.joinedShapes, name) ||
+      q.selectCache?.sql.includes(`"${name}"`)
+    ) {
+      name += '_';
+    }
+
+    const { data } = query.shape[key] as Column;
+    const sql = `"${queryAs}".${quoteIdentifier(data.name || key)}`;
+    hookSelect.set(name, { select: { sql }, notLoaded: true });
+    // inside `select` or `json`, SQL of the selected columns is already built
+    if (q.selectCache) {
+      q.selectCache = {
+        ...q.selectCache,
+        sql: `${q.selectCache.sql}, ${sql} "${name}"`,
+      };
+    }
+
+    return [name, new RawSql(sql)];
+  });
+
   const { as: cteAs } = moveQueryToCte(
     ctx,
     selectPrimaryKeysQuery as unknown as SubQueryForSql,
@@ -96,22 +159,16 @@ export const handleDeleteSelectRelationsSqlState = (
 
   const relKeys = Object.keys(selectRelations);
 
-  const hookSelect = selectPrimaryKeysQuery.q.hookSelect as HookSelect;
-  const queryAs = getQueryAs(query);
-
   const join: JoinItem = {
     type: 'JOIN',
     args: {
       w: cteAs,
       a: [
         Object.fromEntries(
-          primaryKeys.map((key) => {
-            const selected = hookSelect.get(key) as HookSelectValue;
-            return [
-              cteAs + '.' + ((selected.as || selected.select) as string),
-              `${queryAs}.${key}`,
-            ];
-          }),
+          matchKeys.map(([name, value]) => [
+            `${cteAs}.${hookSelect.get(name)?.as || name}`,
+            value,
+          ]),
         ),
       ],
     },
