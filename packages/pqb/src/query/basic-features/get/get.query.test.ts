@@ -186,6 +186,25 @@ describe('get', () => {
       expect(result).toBe(0);
     });
 
+    it('should keep a found null apart from a not found relation with an operator (#897)', async () => {
+      const [withProfile, withoutProfile] = await db.user
+        .pluck('Id')
+        .createMany([
+          { ...UserData, profile: { create: { ...ProfileData, Bio: null } } },
+          { ...UserData, Name: 'other', UserKey: 'other-key' },
+        ]);
+
+      const found = await db.user.find(withProfile).select({
+        isB: (q) => q.profile.get('Bio').equals('b'),
+      });
+      expect(found).toEqual({ isB: null });
+
+      const missing = db.user.find(withoutProfile).select({
+        isB: (q) => q.profile.getOptional('Bio').equals('b'),
+      });
+      expect(await missing).toEqual({});
+    });
+
     it('should not wrap a value of a nested value query into an array again', () => {
       const q = db.user
         .from(db.user.select({ nickname: () => db.user.get('Name') }))
