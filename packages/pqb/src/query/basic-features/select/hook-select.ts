@@ -9,6 +9,8 @@ export interface HasCteHooks {
 
 export interface CteHooks {
   hasSelect?: boolean;
+  // the same, but ignoring `after` hooks from `init` of writes through relations
+  hasDirectSelect?: boolean;
   tableHooks?: CteTableHooks;
   ensureCount?: EnsureCount;
 }

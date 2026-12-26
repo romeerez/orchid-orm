@@ -63,7 +63,14 @@ export const makeSql = (
   isSubSql: boolean | undefined,
   runAfterQuery?: RunAfterQuery,
 ): SingleSql => {
+  // the parts of `union` have no column for the data of hooks, so it's added to the result of the `union`
+  const wrapUnion =
+    !isSubSql && !type && ctx.q.union && ctx.topCtx.cteHooks?.hasSelect;
+  // the parts can select `*` from tables that have columns not defined in the code
+  if (wrapUnion) ctx.selectedAll = true;
+
   if (
+    wrapUnion ||
     (!isSubSql &&
       // require type to exclude SELECT because it does not require wrapping in CTE for UNION
       type &&

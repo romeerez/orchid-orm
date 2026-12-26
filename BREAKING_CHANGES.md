@@ -1,5 +1,40 @@
 # Breaking changes
 
+## orchid-orm 1.79.0
+
+**Hooks registered in `init` start running for writes through relations.**
+Previously, they were silently skipped for nested `create`, `update`, and `delete`, for `queryRelated`, and for `chain`.
+Reads with `queryRelated` and `chain` start running `beforeQuery` and `afterQuery`.
+
+```ts
+export const PostTable = defineTable('post', (t) => ({
+  ...postColumns,
+})).init((_orm, hooks) => {
+  hooks.beforeCreate(({ set }) => set({ slug: 'from hook' }));
+});
+
+// before: `slug` is not set
+// after: `slug` is 'from hook'
+await db.user.create({ ...userData, posts: { create: [postData] } });
+```
+
+To find affected tables, search for tables and views that have hooks in `init` and are used in relations, including relations of a table to itself. Check their hooks:
+
+- **If your code does the work of a hook by itself for writes through relations**, check which hooks run now, and remove the duplicate work. Some hooks can still be skipped when creating many records, as described below.
+- **If an `after*` hook can throw**, wrap nested writes to this table, and `orCreate` and `upsert` through a relation, in a transaction. Without it, the query is rejected, but the written records can stay in the database. This doesn't apply to `after*Commit` hooks: they run when the records are already saved.
+- **If a `before*` hook has side effects**, take into account that it can run several times in one query, and even if nothing is written in the end. For example, a nested `connectOrCreate` or `upsert` can run both `beforeUpdate` and `beforeCreate`, so `beforeSave` runs twice.
+
+If the related table has an `after*` hook, check these queries, too:
+
+- Changing the same record with several actions of one nested `update` is not supported, and its result can change. For example, `disconnect` and `add` of the same record can throw, and `update` and `delete` can delete a record that was only updated before.
+- `set` of a `hasOne` record that is already connected can disconnect it if Orchid can't tell by the primary key that this is the same record ([#1114](https://github.com/romeerez/orchid-orm/issues/1114)). Either the related table has no primary key, or the key column uses `selectSql`, so queries return a transformed value instead of the stored one.
+- A query with a write through a relation inside `where` or `with` can throw, as for direct writes:
+  - A `delete` that doesn't select anything ([#1192](https://github.com/romeerez/orchid-orm/issues/1192)). Run the write as a separate query.
+  - Reading all columns ([#1184](https://github.com/romeerez/orchid-orm/issues/1184)) from a table that has columns in the database that are not defined in the code, or from a `with` that writes through a relation when the hook requires a column that the write doesn't select. Some of these queries return this column instead of throwing. For example, a query with `json()`, or one that selects a whole record of the `with` after a `join`, such as `{ post: 'created.*' }`. Run the write as a separate query, or select the columns explicitly. If the `with` returns one value of an SQL expression, use `select({ value: ... })` instead of `get(...)` in it.
+
+Creating more records in one query than `nestedCreateBatchMax` (100 by default) with a nested `connectOrCreate` or `upsert` of a `hasMany` relation can become slower, because it can run separate queries in the same transaction.
+In such an `upsert`, nested writes in `update` can run twice ([#861](https://github.com/romeerez/orchid-orm/issues/861)). If the related table has no hooks for this operation, and `update` has nested writes or functions, `before` hooks of other tables that the `upsert` writes to are still skipped.
+
 ## orchid-orm 1.78.0
 
 Previously, `set` on `hasAndBelongsToMany` and `hasMany` relations did not

@@ -15,9 +15,14 @@ import {
 } from '../../extra-features/none/none';
 import { anyShape } from '../../../columns/any-shape';
 import { Column } from '../../../columns/column';
-import { moveMutativeQueryToCte } from '../cte/cte.sql';
+import {
+  hasDirectWriteWithHooks,
+  moveMutativeQueryToCte,
+} from '../cte/cte.sql';
 import { SelectItemExpression } from '../../expressions/select-item-expression';
 import { HookSelect, HookSelectValue } from './hook-select';
+import { getHookDataNullSql } from '../../extra-features/hooks/hooks.sql';
+import { getShapeFromSelect } from './select.utils';
 import {
   addValue,
   isObjectEmpty,
@@ -82,7 +87,11 @@ export const setSqlCtxSelectList = (
     );
 
     if (!isSubSql && ctx.topCtx.cteHooks?.hasSelect) {
-      ctx.selectList.push('NULL');
+      ctx.selectList.push(getHookDataNullSql(ctx.q));
+      ctx.topCtx.cteHookTopNull =
+        ctx.topCtx.cteHooks.hasDirectSelect && hasDirectWriteWithHooks(ctx.q)
+          ? 'repeat'
+          : 'added';
     }
   }
 };
@@ -116,6 +125,7 @@ export const selectToSqlList = (
   let list: string[] = [];
 
   ctx.selectedCount = 0;
+  ctx.selectedAllOf = undefined;
 
   if (query.select) {
     for (const item of query.select) {
@@ -430,9 +440,42 @@ export const selectToSql = (
   return list.join(', ');
 };
 
+export interface SelectedAllOf {
+  from?: QueryData['from'];
+  withShapes?: QueryData['withShapes'];
+  selectAllShape?: RecordUnknown;
+}
+
+// `selectShape` isn't counted: it also has values that are selected under new names
+export const countAllColumns = ({
+  from,
+  withShapes,
+  selectAllShape,
+}: SelectedAllOf): number => {
+  let count = 0;
+  if (Array.isArray(from)) {
+    for (const item of from) {
+      const shape =
+        typeof item === 'string'
+          ? withShapes?.[item]?.shape
+          : getShapeFromSelect(item as SubQueryForSql, true);
+      for (const _ in shape) count++;
+    }
+  } else {
+    for (const key in selectAllShape) {
+      const column = selectAllShape[key] as Column.Pick.Data;
+      if (!column.data.explicitSelect) count++;
+    }
+  }
+  return count;
+};
+
 const internalSelectAllSql = (
   ctx: ToSQLCtx,
   query: {
+    from?: QueryData['from'];
+    with?: QueryData['with'];
+    withShapes?: QueryData['withShapes'];
     updateFrom?: unknown;
     updateMany?: unknown;
     join?: QueryData['join'];
@@ -458,7 +501,19 @@ const internalSelectAllSql = (
         columnsCount++;
       }
     }
-    ctx.selectedCount += columnsCount;
+  }
+
+  if (!query.selectAllColumns) ctx.selectedAll = true;
+
+  if (hasDirectWriteWithHooks(query)) {
+    ctx.selectedCount += columnsCount || 0;
+  } else if (query.selectAllColumns) {
+    ctx.selectedCount += query.selectAllColumns.length;
+  } else if (ctx.selectedAllOf) {
+    // `*` is selected again
+    ctx.selectedCount += countAllColumns(query);
+  } else {
+    ctx.selectedAllOf = query;
   }
 
   return selectAllSql(query, quotedAs, columnsCount, ctx);

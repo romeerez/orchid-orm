@@ -33,6 +33,7 @@ export const skipQueryKeysForSubQuery: RecordBoolean = {
   afterDelete: true,
   afterDeleteCommit: true,
   afterDeleteSelect: true,
+  hasInitAfterHooks: true,
   catchAfterCommitErrors: true,
   log: true,
   logger: true,

@@ -8,6 +8,13 @@ import {
   TableHook,
 } from '../../basic-features/select/hook-select';
 import { QueryData } from '../../query-data';
+import { someQueryInFrom } from '../../basic-features/cte/cte.sql';
+import { SelectItem } from '../../basic-features/select/select.sql';
+import { RowToJsonExpression } from '../../basic-features/json/json.utils';
+import { isExpression } from '../../expressions/expression';
+import { ColumnRefExpression } from '../../expressions/column-ref-expression';
+import { FnExpression } from '../../expressions/fn-expression';
+import { SelectItemExpression } from '../../expressions/select-item-expression';
 
 export type HookPurpose = 'Create' | 'Update' | 'Delete';
 
@@ -52,7 +59,11 @@ export const addTableHook = (
     afterSaveCommit ||
     afterDeleteCommit;
 
-  if (!select && !hasAfterHook && !throwOnNotFound) {
+  if (
+    !select &&
+    !throwOnNotFound &&
+    (!hasAfterHook || (!hookPurpose && data.hasInitAfterHooks))
+  ) {
     return;
   }
 
@@ -87,7 +98,11 @@ export const addTableHook = (
       };
 
       const hasSelect = throwOnNotFound || !!tableHook.select;
-      const cteHooks = setCteHooks(ctx, hasSelect);
+      const cteHooks = setCteHooks(
+        ctx,
+        hasSelect,
+        !throwOnNotFound && data.hasInitAfterHooks,
+      );
       (cteHooks.tableHooks ??= {})[ctx.cteName] ??= item;
     }
   } else if (ctx === ctx.topCtx || ctx.topCtx.q?.from || ctx.topCtx.q?.union) {
@@ -98,25 +113,59 @@ export const addTableHook = (
   }
 };
 
-export const setCteHooks = (ctx: ToSQLCtx, hasSelect: boolean): CteHooks => {
+export const setCteHooks = (
+  ctx: ToSQLCtx,
+  hasSelect: boolean,
+  isInitHookOfRelation?: boolean,
+): CteHooks => {
+  const { topCtx } = ctx;
   if (
     hasSelect &&
-    ctx.topCtx.selectList &&
-    ctx.topCtx === ctx.topCtx.topCtx &&
-    !ctx.topCtx.cteHookTopNullSelectAppended
+    topCtx.selectList &&
+    topCtx === topCtx.topCtx &&
+    (!topCtx.cteHookTopNull ||
+      (topCtx.cteHookTopNull === 'repeat' && !isInitHookOfRelation))
   ) {
-    ctx.topCtx.selectList.push('NULL');
-    ctx.topCtx.cteHookTopNullSelectAppended = true;
+    topCtx.selectList.push(getHookDataNullSql(topCtx.q as QueryData));
+    topCtx.cteHookTopNull = 'added';
   }
 
-  if (ctx.topCtx.cteHooks) {
-    if (hasSelect) ctx.topCtx.cteHooks.hasSelect = true;
-    return ctx.topCtx.cteHooks;
-  } else {
-    return (ctx.topCtx.cteHooks = {
-      hasSelect,
-    });
+  const cteHooks = (topCtx.cteHooks ??= {});
+  if (hasSelect) {
+    cteHooks.hasSelect = true;
+    if (!isInitHookOfRelation) cteHooks.hasDirectSelect = true;
   }
+  return cteHooks;
+};
+
+/**
+ * The column for the data of hooks in rows of the main query.
+ *
+ * The db names both `NULL` and an unnamed SQL expression, such as `1 + 1`, as `?column?`.
+ * When the query can select such an expression, the column gets a name to not replace it in the result.
+ */
+export const getHookDataNullSql = (q: QueryData): string =>
+  hasMaybeUnnamed(q) ? 'NULL "hook data"' : 'NULL';
+
+const hasMaybeUnnamed = (q: QueryData): boolean =>
+  (q.union && !q.type) ||
+  q.select?.some(isMaybeUnnamed) ||
+  someQueryInFrom(q.from, hasMaybeUnnamed);
+
+const isMaybeUnnamed = (item: SelectItem): boolean => {
+  if (!isExpression(item)) return false;
+  if (item.q.chain) return true;
+
+  if (
+    item instanceof SelectItemExpression ||
+    item instanceof ColumnRefExpression
+  ) {
+    const data = item.result.value?.data;
+    return !data || !!data.computed || !!data.selectSql;
+  }
+
+  // the db names the value of a function by the name of the function
+  return !(item instanceof FnExpression || item instanceof RowToJsonExpression);
 };
 
 export const ensureCTECount = (

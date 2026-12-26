@@ -47,6 +47,10 @@ export const moveQueryToCte = (
       query = _clone(query) as unknown as SubQueryForSql;
       query.q.returnType = 'one';
       query.q.select = [{ selectAs: { value: query.q.select![0] as never } }];
+      // only `union` checks this, other queries return `undefined`
+      if (throwOnNotFound && type !== 'upsert' && ctx.topCtx.q?.union) {
+        query.q.cteThrowOnNotFound = true;
+      }
       valueAs = 'value';
     }
   }

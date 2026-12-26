@@ -11,8 +11,9 @@ import { selectToSql } from '../select/select.sql';
 import { Expression, ExpressionData } from '../../expressions/expression';
 import { getQueryAs } from '../as/as';
 import { ToSQLCtx } from '../../sql/to-sql';
+import { hasDirectWriteWithHooks } from '../cte/cte.sql';
 
-class RowToJsonExpression extends Expression {
+export class RowToJsonExpression extends Expression {
   q: ExpressionData;
   result = { value: UnknownColumn.instance };
 
@@ -29,6 +30,8 @@ class RowToJsonExpression extends Expression {
     const q = this.from;
     const aliases: string[] = [];
     const jsonList: { [K: string]: Column | undefined } = {};
+    // the outer query selects only the json, not the columns that are counted here
+    const { selectedCount, selectedAllOf } = ctx;
     const select = selectToSql(
       ctx,
       q,
@@ -39,6 +42,10 @@ class RowToJsonExpression extends Expression {
       aliases,
       jsonList,
     );
+    if (!hasDirectWriteWithHooks(q.q)) {
+      ctx.selectedCount = selectedCount;
+      ctx.selectedAllOf = selectedAllOf;
+    }
     q.q.selectCache = { sql: select, aliases };
 
     let rowToJson: string;

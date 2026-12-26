@@ -24,6 +24,7 @@ import {
   toArray,
 } from 'pqb/internal';
 import {
+  canHaveNestedWrites,
   hasRelationHandleCreate,
   NestedInsertManyConnect,
   NestedInsertManyConnectOrCreate,
@@ -31,7 +32,8 @@ import {
   NestedUpdateManyUpsert,
   NestedInsertOneItemConnectOrCreate,
   makeNestedUpdateUpsertData,
-  queryUnionAll,
+  queryAll,
+  queryAllByIndex,
   selectCteColumnFromManySql,
   makeRawSqlPlaceholderRecord,
   setRawSqlPlaceholderRecordFromCte,
@@ -119,7 +121,7 @@ export const nestedInsert = ({ query, primaryKeys, foreignKeys }: State) => {
         }
       }
 
-      connected = await queryUnionAll(queries, indexAs);
+      connected = await queryAllByIndex(queries, indexAs);
     } else {
       connected = [];
     }
@@ -179,6 +181,8 @@ export const nestedInsert = ({ query, primaryKeys, foreignKeys }: State) => {
     }
 
     const queries: Query[] = [];
+    // tables of nested writes can have hooks, too
+    const separateQueries: Query[] = [];
     for (const [selfData, { upsert }] of data) {
       if (!upsert) continue;
 
@@ -188,18 +192,24 @@ export const nestedInsert = ({ query, primaryKeys, foreignKeys }: State) => {
       }
 
       for (const item of toArray(upsert)) {
-        queries.push(
+        const { update, create } = makeNestedUpdateUpsertData(item, obj);
+        // a separate `upsert` that doesn't find a record would repeat nested writes of `update`
+        (canHaveNestedWrites(t, create) && !canHaveNestedWrites(t, update)
+          ? separateQueries
+          : queries
+        ).push(
           _queryUpsert(t.clone().where(item.findBy as never) as never, {
-            update: { ...item.update, ...obj },
-            create: makeNestedUpdateUpsertData(item, obj).create,
+            update: { ...update, ...obj },
+            create,
           }) as Query,
         );
       }
     }
 
-    if (queries.length) {
-      await queries[0].unionAll(...queries.slice(1));
-    }
+    await Promise.all([
+      queries.length && queryAll(queries),
+      ...separateQueries,
+    ]);
   }) as HasManyNestedInsert;
 };
 

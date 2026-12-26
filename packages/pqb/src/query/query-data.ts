@@ -252,6 +252,10 @@ export interface QueryData
   afterDeleteCommit?: QueryAfterHook[];
   // additional select for afterDelete hooks
   afterDeleteSelect?: Set<string>;
+  // the query of a relation has `after` hooks from `init` of the related table:
+  // reading it must not affect which hidden columns are removed from the result (#1126),
+  // and it must not turn on the old count of columns in a query that has it in `with` (#1184)
+  hasInitAfterHooks?: boolean;
   // catch after commit hooks errors, letting query to return its result
   catchAfterCommitErrors?: AfterCommitErrorHandler[];
   // log settings

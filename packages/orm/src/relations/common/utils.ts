@@ -169,11 +169,31 @@ export const makeNestedUpdateUpsertData = (
   },
 });
 
-export const queryUnionAll = async (queries: Query[], indexAs: string) => {
-  const records = (await queries[0].unionAll(...queries.slice(1))) as Record<
-    string,
-    unknown
-  >[];
+/**
+ * Runs all queries with a single `UNION ALL`, or separately if they are writes
+ * that run hooks: `union` doesn't call `before` hooks of its parts.
+ */
+export const queryAll = async (queries: Query[]): Promise<unknown[]> => {
+  const { q } = queries[0];
+  return (q.type && (q.beforeUpdate || q.afterUpdateSelect)) ||
+    (q.type === 'upsert' && (q.beforeCreate || q.afterCreateSelect))
+    ? (await Promise.all(queries)).flat()
+    : ((await queries[0].unionAll(...queries.slice(1))) as unknown[]);
+};
+
+/**
+ * Checks if the data for creating or updating a record can write to other
+ * tables: it has data of a relation, or a callback that returns a query.
+ */
+export const canHaveNestedWrites = (query: Query, data: RecordUnknown) => {
+  for (const key in data) {
+    if (key in query.relations || typeof data[key] === 'function') return true;
+  }
+  return false;
+};
+
+export const queryAllByIndex = async (queries: Query[], indexAs: string) => {
+  const records = (await queryAll(queries)) as RecordUnknown[];
   const result: (RecordUnknown | undefined)[] = Array(queries.length);
   for (const record of records) {
     result[record[indexAs] as number] = record;
