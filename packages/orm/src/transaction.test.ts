@@ -1,7 +1,9 @@
 import { AdapterClass, noop, TransactionAdapterClass } from 'pqb/internal';
 import {
+  assertType,
   db,
   line,
+  PostData,
   ProfileData,
   ProfileSelectAll,
   UserData,
@@ -50,6 +52,69 @@ describe('transaction', () => {
     db.$afterCommit(noop);
 
     expect(spy).toHaveBeenCalledWith(noop);
+  });
+
+  it.each(['non-async', 'async'])(
+    'rejects a lazy insert in a read-only transaction with a %s callback',
+    async (callbackKind) => {
+      const Title = `read-only transaction with a ${callbackKind} callback`;
+      const posts = db.post.where({ Title });
+      const insert = () => db.post.insert({ ...PostData, Title });
+      const callback = callbackKind === 'async' ? async () => insert() : insert;
+
+      try {
+        const transaction = db.$transaction({ readOnly: true }, callback);
+        assertType<typeof transaction, Promise<number>>();
+        await expect(transaction).rejects.toMatchObject({ code: '25006' });
+        await expect(posts.count()).resolves.toBe(0);
+      } finally {
+        await posts.delete();
+      }
+    },
+  );
+
+  it('rolls back a lazy insert when its result transform throws', async () => {
+    const Title = 'transaction with a failing result transform';
+    const posts = db.post.where({ Title });
+    const error = new Error('cannot use the inserted post');
+
+    try {
+      await expect(
+        db.$transaction(() =>
+          db.post
+            .get('Title')
+            .create({ ...PostData, Title })
+            .transform(() => {
+              throw error;
+            }),
+        ),
+      ).rejects.toBe(error);
+      await expect(posts.count()).resolves.toBe(0);
+    } finally {
+      await posts.delete();
+    }
+  });
+
+  it('applies nested role and settings to a returned lazy query', async () => {
+    const roles = db.$qb.fromSql`pg_catalog.pg_roles`;
+    const getContext = () =>
+      roles.get(
+        db.$qb.sql<string>`current_role || ':' || current_setting('app.scope')`,
+      );
+
+    await db.$transaction({ setConfig: { 'app.scope': 'outer' } }, async () => {
+      const before = await getContext();
+      expect(before).toMatch(/:outer$/);
+
+      await expect(
+        db.$transaction(
+          { role: 'app-user', setConfig: { 'app.scope': 'inner' } },
+          getContext,
+        ),
+      ).resolves.toBe('app-user:inner');
+
+      await expect(getContext()).resolves.toBe(before);
+    });
   });
 
   it('should accept and forward role and setConfig options', async () => {
