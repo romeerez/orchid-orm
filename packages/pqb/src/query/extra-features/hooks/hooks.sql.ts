@@ -90,16 +90,10 @@ export const addTableHook = (
       const cteHooks = setCteHooks(ctx, hasSelect);
       (cteHooks.tableHooks ??= {})[ctx.cteName] ??= item;
     }
-  } else if (
-    ctx === ctx.topCtx ||
-    dontAddTableHook ||
-    ctx.topCtx.q?.from ||
-    ctx.topCtx.q?.union
-  ) {
-    // An inline sub-query must not replace the hook data of the main query, except for:
-    // - `dontAddTableHook`: a CTE of `delete` still replaces it (#1120);
-    // - queries with `from` or `union`: any of their sub-queries, even a joined one,
-    //   can affect which hidden columns are removed from the result (#1126).
+  } else if (ctx === ctx.topCtx || ctx.topCtx.q?.from || ctx.topCtx.q?.union) {
+    // A sub-query must not replace the hook data of the main query,
+    // except for queries with `from` or `union`: any of their sub-queries, even a joined one,
+    // can affect which hidden columns are removed from the result (#1126).
     ctx.topCtx.tableHook = tableHook;
   }
 };
