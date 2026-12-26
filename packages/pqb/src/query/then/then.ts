@@ -9,6 +9,8 @@ import { startAfterCommitRun } from '../../testTransaction';
 import { processComputedResult } from '../extra-features/computed/computed';
 import { Column, ColumnsShape } from '../../columns';
 import { HookPurpose } from '../extra-features/hooks/hooks.sql';
+import { HookAction } from '../extra-features/hooks/hooks';
+import { TableHook } from '../basic-features/select/hook-select';
 import {
   Adapter,
   AfterCommitHook,
@@ -316,6 +318,54 @@ const callAfterHook = function (
   return cb(this[0], this[1]);
 };
 
+type AfterHookKey = `after${HookAction}${'' | 'Commit'}`;
+
+// Records for `after` hooks of the sub-queries that write to the same table.
+type CteHookRecords = {
+  [K in AfterHookKey]?: Map<QueryAfterHook, unknown[]>;
+};
+
+const addCteHookRecords = (
+  hookRecords: CteHookRecords,
+  tableHook: TableHook,
+  purpose: HookAction,
+  data: unknown[],
+): void => {
+  for (const key of [`after${purpose}`, `after${purpose}Commit`] as const) {
+    const hooks = tableHook[key];
+    if (!hooks) continue;
+
+    const records = (hookRecords[key] ??= new Map());
+    // `Set` is for a hook that is added to the same sub-query twice
+    for (const fn of hooks.length === 1 ? hooks : new Set(hooks)) {
+      const existing = records.get(fn);
+      records.set(fn, existing ? [...existing, ...data] : data);
+    }
+  }
+};
+
+const takeCteHooks = (
+  list: (() => unknown)[] | undefined,
+  hookRecords: CteHookRecords,
+  tableHook: TableHook,
+  key: AfterHookKey,
+  q: Query,
+): (() => unknown)[] | undefined => {
+  const hooks = tableHook[key];
+  const records = hookRecords[key];
+  if (!hooks || !records) return list;
+
+  for (const fn of hooks) {
+    const data = records.get(fn);
+    if (data) {
+      records.delete(fn);
+      (list ??= []).push(() => fn(data, q));
+    }
+  }
+
+  return list;
+};
+
 const beginSql: SingleSqlItem = { text: 'BEGIN' };
 
 const then = async (
@@ -572,20 +622,7 @@ const then = async (
     let cteAfterHooks: (() => unknown)[] | undefined;
     let cteAfterCommitHooks: (() => unknown)[] | undefined;
     if (localSql.cteHooks) {
-      // oxlint-disable-next-line typescript/no-explicit-any
-      const addedAfterHooks = new Set<(data: unknown, query: any) => unknown>();
-      const addedAfterCommitHooks = new Set<
-        // oxlint-disable-next-line typescript/no-explicit-any
-        (data: unknown, query: any) => unknown
-      >();
-
-      interface TableData {
-        data: {
-          [K in HookPurpose | 'Save']?: unknown[];
-        };
-      }
-
-      const dataPerSubQuery = new Map<string, TableData>();
+      const recordsPerTable = new Map<string, CteHookRecords>();
 
       for (const cteName in localSql.cteHooks.tableHooks) {
         const hook = localSql.cteHooks.tableHooks[cteName];
@@ -598,20 +635,15 @@ const then = async (
         const purpose = hook.tableHook.hookPurpose as HookPurpose | undefined;
         if (!purpose) continue;
 
-        let tableData = dataPerSubQuery.get(hook.table);
-        if (!tableData) {
-          tableData = { data: {} };
-          dataPerSubQuery.set(hook.table, tableData);
-        }
-
         if (data) {
-          const existing = tableData.data[purpose];
-          tableData.data[purpose] = existing ? [...existing, ...data] : data;
+          let records = recordsPerTable.get(hook.table);
+          if (!records) {
+            recordsPerTable.set(hook.table, (records = {}));
+          }
 
-          if (purpose === 'Create' || purpose === 'Update') {
-            tableData.data.Save = tableData.data.Save
-              ? [...tableData.data.Save, ...data]
-              : data;
+          addCteHookRecords(records, hook.tableHook, purpose, data);
+          if (purpose !== 'Delete') {
+            addCteHookRecords(records, hook.tableHook, 'Save', data);
           }
 
           let hasParsers: boolean | undefined;
@@ -631,43 +663,28 @@ const then = async (
         }
       }
 
+      // Within each phase, hooks are called in the order of the sub-queries that have them,
+      // even when the first of these sub-queries has no records for the hook.
       for (const cteName in localSql.cteHooks.tableHooks) {
         const hook = localSql.cteHooks.tableHooks[cteName];
-        const { tableHook } = hook;
-
-        const purpose = tableHook.hookPurpose as HookPurpose | undefined;
-        const tableData = dataPerSubQuery.get(hook.table);
-        if (!purpose || !tableData) continue;
+        const records = recordsPerTable.get(hook.table);
+        if (!hook.tableHook.hookPurpose || !records) continue;
 
         for (const purpose of ['Create', 'Update', 'Delete', 'Save'] as const) {
-          const data = tableData.data[purpose];
-          if (!data) continue;
-
-          const afterKey = `after${purpose}` as const;
-          const after = tableHook[afterKey];
-          if (after) {
-            const arr = (cteAfterHooks ??= []);
-            for (const fn of after) {
-              const hookData = addedAfterHooks.has(fn);
-              if (!hookData) {
-                addedAfterHooks.add(fn);
-                arr.push(() => fn(data, q));
-              }
-            }
-          }
-
-          const afterCommitKey = `after${purpose}Commit` as const;
-          const afterCommit = tableHook[afterCommitKey];
-          if (afterCommit) {
-            const arr = (cteAfterCommitHooks ??= []);
-            for (const fn of afterCommit) {
-              const hookData = addedAfterCommitHooks.has(fn);
-              if (!hookData) {
-                addedAfterCommitHooks.add(fn);
-                arr.push(() => fn(data, q));
-              }
-            }
-          }
+          cteAfterHooks = takeCteHooks(
+            cteAfterHooks,
+            records,
+            hook.tableHook,
+            `after${purpose}`,
+            q,
+          );
+          cteAfterCommitHooks = takeCteHooks(
+            cteAfterCommitHooks,
+            records,
+            hook.tableHook,
+            `after${purpose}Commit`,
+            q,
+          );
         }
       }
     }

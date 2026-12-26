@@ -1105,6 +1105,158 @@ describe('hooks', () => {
       });
     });
 
+    describe('hooks of several sub-queries', () => {
+      it.each(['afterCreate', 'afterCreateCommit'] as const)(
+        'should call an `%s` function shared by two tables for each table',
+        async (hook) => {
+          const audit = jest.fn();
+          const user = db.user[hook](['Name'], audit);
+          const profile = db.profile[hook](['Bio'], audit);
+
+          await db.user
+            .with('user', user.select('Id').insert(UserData))
+            .with('profile', profile.select('Id').insert({ Bio: 'bio' }))
+            .count();
+
+          expect(audit.mock.calls.map(([data]) => data)).toEqual([
+            [expect.objectContaining({ Name: 'name' })],
+            [expect.objectContaining({ Bio: 'bio' })],
+          ]);
+        },
+      );
+
+      it.each([
+        ['after', ''],
+        ['after commit', 'Commit'],
+      ] as const)(
+        'should call a function shared by `%s` hooks of create, update, and delete for each operation',
+        async (_, commit) => {
+          const [updateId, deleteId] = await db.user
+            .pluck('Id')
+            .insertMany([UserData, UserData]);
+          const sync = jest.fn();
+          const user = db.user[`afterCreate${commit}`](['Id'], sync)
+            [`afterUpdate${commit}`](['Id'], sync)
+            [`afterDelete${commit}`](['Id'], sync);
+
+          const createdId = await db.user
+            .with('deleted', user.find(deleteId).select('Id').delete())
+            .with(
+              'updated',
+              user.find(updateId).select('Id').update({ Name: 'updated' }),
+            )
+            .with('created', user.select('Id').insert(UserData))
+            .from('created')
+            .get('Id');
+
+          expect(sync.mock.calls.map(([data]) => data)).toEqual([
+            [{ Id: createdId }],
+            [{ Id: updateId }],
+            [{ Id: deleteId }],
+          ]);
+        },
+      );
+
+      it.each(['afterUpdate', 'afterUpdateCommit'] as const)(
+        'should pass to `%s` only the records of the sub-queries that have this hook',
+        async (hook) => {
+          const [id1, id2] = await db.user
+            .pluck('Id')
+            .insertMany([UserData, UserData]);
+          const audit = jest.fn();
+          const notify = jest.fn();
+          const user = db.user[hook](['Id'], audit);
+
+          await db.user
+            .with(
+              'renamed',
+              user
+                .where({ Id: id1 })
+                .select('Id')
+                [hook](['Name'], notify)
+                .update({ Name: 'new' }),
+            )
+            .with(
+              'aged',
+              user.where({ Id: id2 }).select('Id').update({ Age: 20 }),
+            )
+            .count();
+
+          expect(audit.mock.calls.map(([data]) => data)).toEqual([
+            [{ Id: id1, Name: 'new' }, { Id: id2 }],
+          ]);
+          expect(notify.mock.calls.map(([data]) => data)).toEqual([
+            [{ Id: id1, Name: 'new' }],
+          ]);
+        },
+      );
+
+      it('should separate records of a function shared by `afterSave` and `afterSaveCommit`', async () => {
+        const id = await db.user.get('Id').insert(UserData);
+        const fn = jest.fn();
+
+        await db.user
+          .with(
+            'updated',
+            db.user
+              .afterSaveCommit(['Name'], fn)
+              .find(id)
+              .select('Name')
+              .update({ Name: 'updated' }),
+          )
+          .with(
+            'created',
+            db.user
+              .afterSave(['Name'], fn)
+              .select('Name')
+              .insert({ ...UserData, Name: 'created' }),
+          )
+          .count();
+
+        expect(fn.mock.calls.map(([data]) => data)).toEqual([
+          [{ Name: 'created' }],
+          [{ Name: 'updated' }],
+        ]);
+      });
+
+      it('should not call a hook when the sub-query that has it changes nothing', async () => {
+        const id = await db.user.get('Id').insert(UserData);
+        const audit = jest.fn();
+        const notify = jest.fn();
+        const user = db.user.afterUpdate(['Id'], audit);
+
+        await db.user
+          .with(
+            'renamed',
+            user
+              .where({ Id: 0 })
+              .select('Id')
+              .afterUpdate(['Name'], notify)
+              .update({ Name: 'new' }),
+          )
+          .with('aged', user.where({ Id: id }).select('Id').update({ Age: 20 }))
+          .count();
+
+        expect(audit.mock.calls.map(([data]) => data)).toEqual([[{ Id: id }]]);
+        expect(notify).not.toHaveBeenCalled();
+      });
+
+      it('should pass each record once when a hook is added to the same sub-query twice', async () => {
+        const audit = jest.fn();
+        const user = db.user
+          .afterCreate(['Name'], audit)
+          .afterCreate(['Name'], audit);
+
+        await db.user
+          .with('created', user.select('Name').insert(UserData))
+          .count();
+
+        expect(audit.mock.calls.map(([data]) => data)).toEqual([
+          [{ Name: 'name' }],
+        ]);
+      });
+    });
+
     it('should support cte-hook queries nested inside a select query', async () => {
       await db.user.getOptional('Id').where({
         Id: () =>
