@@ -122,6 +122,27 @@ describe('from', () => {
 describe('from multiple', () => {
   useTestDatabase();
 
+  it('should leave CTEs unqualified when the query has a schema', async () => {
+    const q = db.user
+      .with('ids', db.user.select('Id'))
+      .with('names', db.user.select('Name'))
+      .from(['ids', 'names'])
+      .select('ids.Id', 'names.Name');
+
+    assertType<Awaited<typeof q>, { Id: number; Name: string }[]>();
+    expectSql(
+      q.toSQL(),
+      `
+        WITH
+          "ids" AS (SELECT "User"."id" "Id" FROM "schema"."user" "User"),
+          "names" AS (SELECT "User"."name" "Name" FROM "schema"."user" "User")
+        SELECT "ids"."Id", "names"."Name" FROM "ids", "names"
+      `,
+    );
+    const id = await db.user.get('Id').insert(UserData);
+    expect(await q).toEqual([{ Id: id, Name: UserData.Name }]);
+  });
+
   it('should support multiple sources, should properly parse', async () => {
     const userId = await db.user.get('Id').insert(UserData);
     await db.profile.insert({
