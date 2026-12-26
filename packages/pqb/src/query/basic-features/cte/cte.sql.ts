@@ -121,6 +121,33 @@ export const cteToSqlGiveAs = (
   };
 };
 
+/**
+ * Checks if the query, or the query in its `from`, has a direct write in `with` that has `after` hooks.
+ * The count of columns in such a query can be wrong (#1184), and it must stay so until that is fixed:
+ * some queries work only because two mistakes in the count compensate each other.
+ */
+export const hasDirectWriteWithHooks = ({
+  with: ctes,
+  from,
+}: Pick<QueryData, 'with' | 'from'>): boolean =>
+  ctes?.some(
+    ({ q }) =>
+      q?.q.type &&
+      !q.q.hasInitAfterHooks &&
+      (q.q.type === 'delete'
+        ? q.q.afterDeleteSelect
+        : (q.q.type !== 'update' && q.q.afterCreateSelect) ||
+          (q.q.type !== 'insert' && q.q.afterUpdateSelect)),
+  ) || someQueryInFrom(from, hasDirectWriteWithHooks);
+
+export const someQueryInFrom = (
+  from: QueryData['from'],
+  check: (q: QueryData) => boolean,
+): boolean =>
+  Array.isArray(from)
+    ? from.some((item) => someQueryInFrom(item, check))
+    : typeof from === 'object' && 'q' in from && check(from.q as QueryData);
+
 export const cteToSql = (
   ctx: ToSQLCtx,
   item: CteItem,

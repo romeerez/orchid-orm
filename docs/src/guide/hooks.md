@@ -20,7 +20,7 @@ Functions may return a `Promise`, and all before hook promises will be awaited w
 
 The argument passed to a function is a query object that is going to be executed.
 
-`beforeQuery` runs after other `before*` hooks.
+`beforeQuery` is called before other `before*` hooks.
 
 [orCreate](/guide/create.html#orcreate) executes two queries: the first to find a record, and the second to find and create if not found.
 If the record is created by another process in between the two queries, `beforeCreate` hook will be triggerred, but no new data will be created.
@@ -146,23 +146,27 @@ The second argument is a query object that was executed.
 
 If no records were updated or deleted, the `afterUpdate` and `afterDelete` hooks **won't** run.
 
-**Important note**: `after*` hooks are running in the same transaction as the query.
-If the query wasn't running in a transaction, a new transaction will be opened automatically, and the query itself and all the `after*` hooks will be executed within it.
-If the `after*` hook throws an error, the transaction will be rolled back and the query won't have any effect.
+**Important note**: if the query is running in a transaction, `after*` hooks are running in the same transaction.
+Otherwise, a query with an `afterCreate`, `afterUpdate`, or `afterDelete` hook for its operation opens a new transaction automatically, and the query itself and all its `after*` hooks are executed within it.
+If the `after*` hook throws an error, the transaction is rolled back and the query doesn't have any effect.
 
-This makes `after*` hooks the right choice for updating something in a database based on the change, to ensure that all changes were applied, or all changes were rolled back together,
-and it's impossible to have only a partially applied change.
+The `afterSave` and `afterQuery` hooks don't open a transaction by themselves, and neither do `after*` hooks of a sub-query, such as a nested `create` of a relation.
+This also applies to `afterCreate` when `orCreate` or `upsert` creates a record.
+If such a hook throws and the query wasn't running in a transaction, the query is rejected, but the written records can stay in the database.
+To roll them back, wrap the query in a [transaction](/guide/transactions).
+
+In a transaction, `after*` hooks are the right choice for updating something in a database based on the change: either all changes are applied, or all are rolled back.
 
 For example, imagine we're building a messenger, each chat has a column `lastMessageText` which displays the text of the last message.
 We can attach the `afterCreate` hook to a message, require its `chatId` and `text`, and update the `lastMessageText` of the chat in the hook.
-And it won't be possible that the message was created but `lastMessageText` of the chat wasn't updated due to some error.
+If the hook fails, and the error is not caught inside the transaction, both changes are rolled back.
 
 `after*` hooks are **not** a right choice for sending emails from it, and performing side effects that are not revertable by a rollback of the transaction.
 For such side effects use [after-commit hooks](#after-commit-hooks).
 
 The `afterQuery` hook is running after _any_ query, even when we're only selecting `count`, so it cannot select specific columns and doesn't have predictable data.
 
-If the query has both `afterQuery` and `afterCreate`, `afterCreate` will run last.
+`afterQuery` is called after `afterCreate`, `afterUpdate`, `afterSave`, and `afterDelete` of the same query.
 
 ```ts
 export const SomeTable = defineTable('someTable', (t) => ({

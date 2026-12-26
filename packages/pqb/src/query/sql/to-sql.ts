@@ -21,7 +21,11 @@ import { setMutativeQueriesSelectRelationsStateOnSql } from '../internal-feature
 import { Sql } from '../sql/sql';
 import { moveMutativeQueryToCteBase } from '../basic-features/cte/move-mutative-query-to-cte-base.sql';
 import { pushDistinctSql } from '../basic-features/distinct/distinct.sql';
-import { setSqlCtxSelectList } from '../basic-features/select/select.sql';
+import {
+  countAllColumns,
+  SelectedAllOf,
+  setSqlCtxSelectList,
+} from '../basic-features/select/select.sql';
 import { pushFromAndAs } from '../basic-features/from/fromAndAs.sql';
 import { pushJoinSql } from '../basic-features/join/join.sql';
 import { pushWhereStatementSql } from '../basic-features/where/where.sql';
@@ -63,7 +67,9 @@ export interface TopToSqlCtx
   topCTE?: TopCTE;
   tableHook?: TableHook;
   mutativeQueriesSelectRelationsSqlState?: MutativeQueriesSelectRelationsSqlState;
-  cteHookTopNullSelectAppended?: boolean;
+  // `NULL` for the data of hooks is in the select list of the main query.
+  // 'repeat': the next direct write with a hook adds it again, as the wrong count of columns requires (#1184, #1197)
+  cteHookTopNull?: 'added' | 'repeat';
 }
 
 export interface ToSQLCtx extends ToSqlOptionsInternal, ToSqlValues {
@@ -72,8 +78,14 @@ export interface ToSQLCtx extends ToSqlOptionsInternal, ToSqlValues {
   q: QueryData;
   sql: string[];
   selectedCount: number;
+  // the query selects `*`: its columns aren't in `selectedCount`, they are counted only when needed
+  selectedAllOf?: SelectedAllOf;
   cteName?: string;
   wrapAs?: string;
+  // the query selects `*`: the number of columns in the db can differ from `selectedCount`
+  selectedAll?: boolean;
+  // CTE that the main query selects `*` from, set when `selectedAll` is true
+  selectedAllFrom?: string;
 }
 
 export interface ToSQLQuery extends IsQuery {
@@ -391,7 +403,17 @@ export const toSql: ToSql = (
           result.text = `(${result.text})`;
         }
 
-        const { tableHooks, ensureCount } = ctx.topCtx.cteHooks;
+        const { cteHooks } = ctx.topCtx;
+        const { tableHooks } = cteHooks;
+        if (query.union && !type) {
+          // the query must fail in the db to not save other writes of the `union`
+          for (const cteName in tableHooks) {
+            if (tableHooks[cteName].throwOnNotFound) {
+              (cteHooks.ensureCount ??= {})[cteName] ??= { count: 1 };
+            }
+          }
+        }
+        const { ensureCount } = cteHooks;
 
         const keyValues = [
           ...(tableHooks
@@ -424,9 +446,14 @@ export const toSql: ToSql = (
             : emptyArray),
         ];
 
-        result.text += ` UNION ALL SELECT ${'NULL, '.repeat(
-          ctx.selectedCount || 0,
-        )}${buildJsonObjectSql(keyValues)}`;
+        const hookData = buildJsonObjectSql(keyValues);
+        result.text += ctx.selectedAllFrom
+          ? // `NULL` for every column of the CTE, including columns that aren't defined in the table
+            ` UNION ALL SELECT ${ctx.selectedAllFrom}.*, ${hookData} FROM (SELECT) h LEFT JOIN ${ctx.selectedAllFrom} ON false`
+          : ` UNION ALL SELECT ${'NULL, '.repeat(
+              ctx.selectedCount +
+                (ctx.selectedAllOf ? countAllColumns(ctx.selectedAllOf) : 0),
+            )}${hookData}`;
       }
     }
   }

@@ -5,6 +5,8 @@ import {
   ProfileData,
   sql,
   testDb,
+  testDbOptions,
+  testOrchidORM,
   testOrchidORMWithAdapter,
   useTestDatabase,
   UserData,
@@ -17,6 +19,7 @@ import { QueryDelete } from '../../basic-features/mutate/delete';
 import { QueryOrCreate } from '../../basic-features/mutate/or-create';
 import { QueryCreateFrom } from '../../basic-features/mutate/create-from';
 import { noop } from '../../../utils';
+import { NotFoundError } from '../../errors';
 import { _appendQuery } from '../append-query/append-query';
 
 const hookSet = {
@@ -1043,6 +1046,119 @@ describe('hooks', () => {
       ]);
     });
 
+    it('should pass data to the `after` hook of a sub-query when the table in the database has columns that are not defined', async () => {
+      const table = testDb(
+        'user',
+        (t) => ({
+          id: t.identity().primaryKey(),
+          name: t.text(),
+          password: t.text(),
+        }),
+        undefined,
+        { schema: () => 'schema' },
+      );
+      const fn = jest.fn();
+
+      const res = await table.create({
+        name: () =>
+          table
+            .afterCreate(['name'], (data) => fn(data))
+            .get('name')
+            .insert({ name: 'nested', password: 'password' }),
+        password: 'password',
+      });
+
+      expect(res).toMatchObject({ name: 'nested', password: 'password' });
+      expect(fn.mock.calls).toEqual([[[{ name: 'nested' }]]]);
+    });
+
+    it('should return all columns of a table that has an SQL computed column when a sub-query has an `after` hook', async () => {
+      const table = testDb(
+        'tag',
+        (t) => ({ tag: t.text().primaryKey() }),
+        undefined,
+        {
+          schema: () => 'schema',
+          computed: (q) => ({
+            upper: q.sql`upper(tag)`.type((t) => t.text()),
+          }),
+        },
+      );
+      await table.insert({ tag: 'tag' });
+      const fn = jest.fn();
+
+      const res = await table.where({
+        tag: () =>
+          db.user
+            .afterCreate(['Name'], (data) => fn(data))
+            .get('Name')
+            .insert({ ...UserData, Name: 'tag' }),
+      });
+
+      expect(res).toEqual([{ tag: 'tag' }]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return `json` when a sub-query has an `after` hook', async () => {
+      await db.user.insert(UserData);
+      const fn = jest.fn();
+
+      const res = await db.user
+        .select('Name', 'Active')
+        .where({
+          Name: () =>
+            db.user
+              .afterCreate(['Name'], (data) => fn(data))
+              .get('Name')
+              .insert(UserData),
+        })
+        .json();
+
+      expect(res).toEqual([{ Name: UserData.Name, Active: null }]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return `json` when sub-queries in `select` and `where` have `after` hooks', async () => {
+      await db.user.insert(UserData);
+      const fn = jest.fn();
+      const insert = () =>
+        db.user
+          .afterCreate(['Name'], (data) => fn(data))
+          .get('Name')
+          .insert(UserData);
+
+      const res = await db.user
+        .select('Active', { inserted: insert })
+        .where({ Name: insert })
+        .json();
+
+      expect(res).toEqual([{ Active: null, inserted: UserData.Name }]);
+      expect(fn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should return `json` when a write in `with` has hooks only for another operation', async () => {
+      await db.user.insert(UserData);
+      const fn = jest.fn();
+
+      const res = await db.user
+        .with(
+          'inserted',
+          db.user.afterUpdate(['Name'], fn).select('Id').insert(UserData),
+        )
+        .select('Name', 'Active')
+        .where({
+          Name: () =>
+            db.user
+              .afterCreate(['Name'], (data) => fn(data))
+              .get('Name')
+              .insert(UserData),
+        })
+        .json();
+
+      expect(res).toEqual([{ Name: UserData.Name, Active: null }]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
     it('should set values from `before` hooks in the table of a deeply nested query', async () => {
       const taskId = () =>
         db.task
@@ -1379,6 +1495,266 @@ describe('hooks', () => {
       assert.createHooksBeingCalled({
         data: [depData],
         cte: true,
+      });
+    });
+
+    it('should return a value of an SQL expression when a sub-query has an `after` hook (#1134)', async () => {
+      await db.user.insert(UserData);
+      const fn = jest.fn();
+
+      const users = db.user.where({
+        Name: () =>
+          db.user
+            .afterCreate(['Name'], (data) => fn(data))
+            .get('Name')
+            .insert(UserData),
+      });
+
+      expect(
+        await users.pluck((q) =>
+          q.sql`${q.column('Name')} || '!'`.type((t) => t.text()),
+        ),
+      ).toEqual([`${UserData.Name}!`]);
+      expect(await users.get('Name').equals(UserData.Name)).toBe(true);
+      expect(await users.count().gt(5)).toBe(false);
+      expect(
+        await db.$qb.from(users.get(sql`1 + 1`.type((t) => t.integer()))),
+      ).toEqual([{ '?column?': 2 }]);
+      expect(fn).toHaveBeenCalledTimes(4);
+    });
+
+    it('should return all columns and a value under a new name when a sub-query has an `after` hook', async () => {
+      const fn = jest.fn();
+
+      const res = await db.user.select('*', { years: 'Age' }).create({
+        ...UserData,
+        Name: () =>
+          db.user
+            .afterCreate(['Name'], (data) => fn(data))
+            .get('Name')
+            .insert({ ...UserData, Name: 'nested' }),
+        Age: 5,
+      });
+
+      expect(res).toMatchObject({ Name: 'nested', Age: 5, years: 5 });
+      expect(res).not.toHaveProperty('Password');
+      expect(fn).toHaveBeenCalledWith([
+        expect.objectContaining({ Name: 'nested' }),
+      ]);
+    });
+
+    it('should return all columns that are selected twice when a sub-query has an `after` hook', async () => {
+      const id = await db.user.get('Id').insert(UserData);
+      const fn = jest.fn();
+
+      const res = await db.user
+        .select('*')
+        .select('*')
+        .where({
+          Name: () =>
+            db.user
+              .afterCreate(['Name'], (data) => fn(data))
+              .get('Name')
+              .insert(UserData),
+        });
+
+      expect(res).toEqual([await db.user.find(id)]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return all columns of `with` and a value under a new name when the `after` hook needs one more column', async () => {
+      const fn = jest.fn();
+
+      const res = await db.user
+        .with(
+          'created',
+          db.user
+            .afterCreate(['Password'], (data) => fn(data))
+            .select('Name')
+            .insert(UserData),
+        )
+        .from('created')
+        .select('*', { alias: 'Name' });
+
+      expect(res).toMatchObject([
+        { Name: UserData.Name, alias: UserData.Name },
+      ]);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    describe('union (#1127)', () => {
+      const afterSave = jest.fn();
+      const user = db.user.afterSave(['Name', 'Password'], (data) =>
+        afterSave(data),
+      );
+
+      const savedData = (Name: string) => [
+        [[expect.objectContaining({ Name, Password: UserData.Password })]],
+      ];
+
+      const createUsers = () =>
+        db.user.pluck('Id').insertMany([
+          { ...UserData, Name: 'one', Age: 1, Data: { name: 'one', tags: [] } },
+          { ...UserData, Name: 'two', Age: 2, Data: { name: 'two', tags: [] } },
+        ]);
+
+      it.each([
+        ['union', ['one', 'two']],
+        ['unionAll', ['one', 'two', 'two']],
+        ['intersect', ['two']],
+        ['intersectAll', ['two']],
+        ['except', ['one']],
+        ['exceptAll', ['one']],
+      ] as const)(
+        'should run hooks of a write in `%s`',
+        async (method, expected) => {
+          const [, id] = await createUsers();
+          const update = user.find(id).select('Name').update({ Active: true });
+
+          const res = await db.user.select('Name')[method](update);
+
+          expect(res.map((record) => record.Name).sort()).toEqual(expected);
+          expect(afterSave.mock.calls).toEqual(savedData('two'));
+        },
+      );
+
+      it('should keep the order, limit, and parsing of columns', async () => {
+        const [, id] = await createUsers();
+        const q = db.user
+          .select('Name', 'Age')
+          .unionAll(
+            user.find(id).select('Name', 'Age').update({ Name: 'three' }),
+          ).orderSql`"Name" DESC`.limit(2);
+
+        expectSql(
+          q.toSQL(),
+          `
+            WITH "q" AS (
+              UPDATE "schema"."user" "User" SET "name" = $1, "updated_at" = now()
+              WHERE "User"."id" = $2
+              RETURNING "User"."name" "Name", "User"."age" "Age", "User"."password" "Password"
+            ), q2 AS (
+              (SELECT "User"."name" "Name", "User"."age" "Age" FROM "schema"."user" "User")
+              UNION ALL
+              (SELECT "q"."Name","q"."Age" FROM "q")
+              ORDER BY "Name" DESC
+              LIMIT $3
+            )
+            SELECT *, NULL "hook data" FROM q2
+            UNION ALL
+            SELECT q2.*, json_build_object(
+              'q', (SELECT json_agg(row_to_json("q".*)) FROM "q"),
+              '#q', CASE WHEN (SELECT count(*) FROM "q") < 1 THEN (SELECT ':not-found:1:0')::int END
+            )
+            FROM (SELECT) h LEFT JOIN q2 ON false
+          `,
+          ['three', id, 2],
+        );
+        expect(await q).toEqual([
+          { Name: 'two', Age: 2 },
+          { Name: 'three', Age: 2 },
+        ]);
+        expect(afterSave.mock.calls).toEqual(savedData('three'));
+      });
+
+      it('should return all columns of a created record', async () => {
+        const res = await db.user.unionAll(user.create(UserData));
+
+        expect(res).toMatchObject([{ Name: UserData.Name }]);
+        expect(res[0]).not.toHaveProperty('Password');
+        expect(afterSave.mock.calls).toEqual(savedData(UserData.Name));
+      });
+
+      it('should return a single `json` column', async () => {
+        const [id1, id2] = await createUsers();
+
+        const res = await db.user
+          .find(id1)
+          .select('Data')
+          .unionAll(user.find(id2).select('Data').update({ Active: true }));
+
+        expect(res).toHaveLength(2);
+        expect(res).toEqual(
+          expect.arrayContaining([
+            { Data: { name: 'one', tags: [] } },
+            { Data: { name: 'two', tags: [] } },
+          ]),
+        );
+      });
+
+      it('should return values of an SQL expression without a name', async () => {
+        const two = sql`1 + 1`.type((t) => t.integer());
+
+        const res = await db.user
+          .get(two)
+          .unionAll(user.get(two).insert(UserData));
+
+        expect(res).toEqual([{ '?column?': 2 }]);
+        expect(afterSave.mock.calls).toEqual(savedData(UserData.Name));
+      });
+
+      it('should run hooks of a write in `where` of a part', async () => {
+        await createUsers();
+        const names = db.user.select('Name');
+
+        const res = await names
+          .where({ Name: () => user.get('Name').insert(UserData) })
+          .unionAll(names);
+
+        expect(res.map((record) => record.Name).sort()).toEqual(['one', 'two']);
+        expect(afterSave.mock.calls).toEqual(savedData(UserData.Name));
+      });
+
+      it('should run hooks of a write in a nested `union`', async () => {
+        await createUsers();
+        const names = db.user.select('Name').where({ Name: 'one' });
+
+        const res = await names.unionAll(
+          names.unionAll(user.select('Name').insert(UserData)),
+        );
+
+        expect(res.map((record) => record.Name).sort()).toEqual([
+          UserData.Name,
+          'one',
+          'one',
+        ]);
+        expect(afterSave.mock.calls).toEqual(savedData(UserData.Name));
+      });
+
+      it('should reject and save nothing when a record to update is not found', async () => {
+        // a separate connection, because the test transaction would hide records that are saved
+        const localDb = testOrchidORM(
+          { ...testDbOptions, schema: () => 'schema' },
+          {
+            tag: defineTable('tag', (t) => ({ tag: t.text().primaryKey() })),
+          },
+        );
+        const tags = localDb.tag.where({ tag: 'created in union' });
+        const insert = localDb.tag
+          .afterCreate(['tag'], (data) => afterSave(data))
+          .select('tag')
+          .insert({ tag: 'created in union' });
+        const missing = localDb.tag.find('missing');
+
+        try {
+          await expect(
+            insert.unionAll(missing.select('tag').update({ tag: 'new' })),
+          ).rejects.toThrow(NotFoundError);
+
+          await expect(
+            insert.unionAll(
+              missing
+                .get(sql`'value'`.type((t) => t.text()))
+                .update({ tag: 'new' }) as never,
+            ),
+          ).rejects.toThrow(NotFoundError);
+
+          expect(afterSave).not.toHaveBeenCalled();
+          expect(await tags.count()).toBe(0);
+        } finally {
+          await tags.delete();
+          await localDb.$close();
+        }
       });
     });
   });

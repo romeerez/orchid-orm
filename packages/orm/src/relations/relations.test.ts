@@ -10,6 +10,7 @@ import {
   ProfileData,
   UserData,
   ProfileSelectAll,
+  sql,
 } from 'test-utils';
 import {
   categorySelectAll,
@@ -818,6 +819,707 @@ describe('relations', () => {
 
     local.user.find(1).update({
       data: (q) => q.get('data').jsonSet('key', 'value'),
+    });
+  });
+
+  describe('hooks registered in `init` (#952)', () => {
+    const { defineTable } = createTableFactory({ snakeCase: true });
+
+    const calls: unknown[] = [];
+
+    const UserTable = defineTable('user', (t) => ({
+      id: t.identity().primaryKey(),
+      name: t.text(),
+      userKey: t.text(),
+      password: t.text().setOnCreate(() => 'column hook'),
+      picture: t
+        .text()
+        .nullable()
+        .setOnCreate(() => 'column hook'),
+      ...t.timestamps(),
+    }))
+      .relations((user) => ({
+        profile: user('id').hasOne(() => ProfileTable('userId')),
+        posts: user('id').hasMany(() => PostTable('userId')),
+        chats: user('id', 'userKey')
+          .hasAndBelongsToMany(() => ChatTable('idOfChat', 'chatKey'))
+          .through('chatUser', ['userId', 'userKey'], ['chatId', 'chatKey']),
+      }))
+      .init((_orm, hooks) => {
+        hooks.beforeCreate(({ set }) => {
+          set({ password: 'init hook' });
+        });
+      });
+
+    const ProfileTable = defineTable('profile', (t) => ({
+      id: t.identity().primaryKey(),
+      userId: t.integer().nullable(),
+      profileKey: t.text(),
+      ...t.timestamps(),
+    }))
+      .relations((profile) => ({
+        // this `through` relation depends on the `posts` relation of the user table
+        posts: profile.hasMany(() => PostTable.through('user', 'posts')),
+        user: profile('userId').belongsTo(() => UserTable('id')),
+      }))
+      .init((_orm, hooks) => {
+        hooks.beforeCreate(() => {
+          calls.push('profile beforeCreate');
+        });
+      });
+
+    const ChatTable = defineTable('chat', (t) => ({
+      idOfChat: t.identity().primaryKey(),
+      title: t.text(),
+      chatKey: t.text(),
+      ...t.timestamps(),
+    })).init((_orm, hooks) => {
+      hooks.beforeCreate(() => {
+        calls.push('chat beforeCreate');
+      });
+    });
+
+    const PostTable = defineTable('post', (t) => ({
+      id: t.identity().primaryKey(),
+      userId: t.integer().nullable(),
+      title: t.text(),
+      body: t.text(),
+      ...t.timestamps(),
+    }))
+      .relations((post) => ({
+        user: post('userId').belongsTo(() => UserTable('id')),
+      }))
+      .computed((q) => ({
+        label: q.computeAtRuntime(['body'], (post) => `label: ${post.body}`),
+      }))
+      .init((_orm, hooks) => {
+        const push =
+          (name: string) =>
+          (rows: { title: string }[]): void => {
+            calls.push([name, rows.map((row) => row.title)]);
+          };
+
+        hooks.beforeQuery(() => {
+          calls.push('beforeQuery');
+        });
+        hooks.afterQuery(() => {
+          calls.push('afterQuery');
+        });
+        hooks.beforeCreate(({ set }) => {
+          calls.push('beforeCreate');
+          set({ body: 'init hook' });
+        });
+        hooks.afterCreate(['title'], push('afterCreate'));
+        hooks.afterCreateCommit(['title'], push('afterCreateCommit'));
+        hooks.beforeUpdate(() => {
+          calls.push('beforeUpdate');
+        });
+        hooks.afterUpdate(['title'], push('afterUpdate'));
+        hooks.afterUpdateCommit(['title'], push('afterUpdateCommit'));
+        hooks.beforeDelete(() => {
+          calls.push('beforeDelete');
+        });
+        hooks.afterDelete(['title'], push('afterDelete'));
+        hooks.afterDeleteCommit(['title'], push('afterDeleteCommit'));
+      });
+
+    const tables = {
+      user: UserTable,
+      profile: ProfileTable,
+      chat: ChatTable,
+      post: PostTable,
+    };
+
+    const schema = () => 'schema';
+    const createOrm = () =>
+      orchidORMWithAdapter({ ...ormParams, schema }, tables);
+
+    // hooks of another instance of the same tables must not add up
+    createOrm();
+    const orm = createOrm();
+
+    const userData = { name: 'name', userKey: 'key', password: 'password' };
+    const postData = { title: 'title', body: 'body' };
+
+    const createHooks = [
+      'beforeCreate',
+      ['afterCreate', ['title']],
+      ['afterCreateCommit', ['title']],
+    ];
+    const updateHooks = [
+      'beforeUpdate',
+      ['afterUpdate', ['updated']],
+      ['afterUpdateCommit', ['updated']],
+    ];
+    const deleteHooks = [
+      'beforeDelete',
+      ['afterDelete', ['updated']],
+      ['afterDeleteCommit', ['updated']],
+    ];
+
+    beforeEach(() => {
+      calls.length = 0;
+    });
+
+    it('should run for a nested create, update, and delete', async () => {
+      const user = await orm.user.create({
+        ...userData,
+        posts: { create: [postData] },
+      });
+      expect(calls).toEqual(createHooks);
+
+      calls.length = 0;
+      await orm.user.find(user.id).update({
+        posts: {
+          update: { where: { title: 'title' }, data: { title: 'updated' } },
+        },
+      });
+      expect(calls).toEqual(updateHooks);
+
+      calls.length = 0;
+      await orm.user
+        .find(user.id)
+        .update({ posts: { delete: { title: 'updated' } } });
+      expect(calls).toEqual(deleteHooks);
+    });
+
+    it('should run for a nested update in `upsert` of the parent', async () => {
+      const { id } = await orm.user.create({
+        ...userData,
+        posts: { create: [postData] },
+      });
+
+      calls.length = 0;
+      const res = await orm.user
+        .select('id')
+        .find(id)
+        .upsert({
+          update: {
+            posts: {
+              update: { where: { title: 'title' }, data: { title: 'updated' } },
+            },
+          },
+          create: userData,
+        });
+
+      expect(res).toEqual({ id });
+      expect(calls).toEqual(updateHooks);
+    });
+
+    it('should run for a nested create in `orCreate` when the first query finds no parent', async () => {
+      const orCreate = (id: number) =>
+        orm.user
+          .select('id')
+          .find(id)
+          .orCreate({ ...userData, posts: { create: [postData] } });
+
+      const { id } = await orCreate(0);
+      expect(calls).toEqual(createHooks);
+
+      const [post] = await orm.post.where({ userId: id });
+      expect(post.body).toBe('init hook');
+
+      calls.length = 0;
+      expect(await orCreate(id)).toEqual({ id });
+      expect(calls).toEqual([]);
+    });
+
+    describe('too many parent records for a single query', () => {
+      beforeAll(() => {
+        orm.$qb.internal.nestedCreateBatchMax = 1;
+      });
+
+      afterAll(() => {
+        orm.$qb.internal.nestedCreateBatchMax = 100;
+      });
+
+      // queries of different posts run in parallel
+      const sortCalls = (calls: unknown[]) =>
+        calls.map((call) => JSON.stringify(call)).sort();
+      const expectCalls = (expected: unknown[]) => {
+        expect(sortCalls(calls)).toEqual(sortCalls(expected));
+      };
+
+      const queryHooks = ['beforeQuery', 'afterQuery'];
+
+      it('should run for nested `connectOrCreate` and `upsert`', async () => {
+        const [id1, id2] = await orm.post.pluck('id').insertMany([
+          { ...postData, title: 'post 1' },
+          { ...postData, title: 'post 2' },
+        ]);
+
+        const connect = (id: number) => ({
+          ...userData,
+          posts: { connectOrCreate: [{ where: { id }, create: postData }] },
+        });
+
+        calls.length = 0;
+        await orm.user.insertMany([connect(id1), connect(id2)]);
+        expectCalls([
+          ...queryHooks,
+          ...queryHooks,
+          'beforeUpdate',
+          'beforeUpdate',
+          ['afterUpdate', ['post 1']],
+          ['afterUpdate', ['post 2']],
+          ['afterUpdateCommit', ['post 1']],
+          ['afterUpdateCommit', ['post 2']],
+        ]);
+
+        const upsert = (id: number) => ({
+          ...userData,
+          posts: {
+            upsert: {
+              findBy: { id },
+              update: { title: 'updated' },
+              create: postData,
+            },
+          },
+        });
+
+        calls.length = 0;
+        await orm.user.insertMany([upsert(id1), upsert(0)]);
+        expectCalls([
+          ...queryHooks,
+          ...queryHooks,
+          ...updateHooks,
+          'beforeUpdate',
+          ...createHooks,
+        ]);
+      });
+
+      const createGroupOrm = (
+        init: (hooks: {
+          beforeUpdate(
+            cb: (arg: { set(data: { text: string }): void }) => void,
+          ): unknown;
+        }) => void,
+      ) => {
+        const MessageTable = defineTable('message', (t) => ({
+          id: t.identity().primaryKey(),
+          chatId: t.integer(),
+          authorId: t.integer().nullable(),
+          messageKey: t.text(),
+          text: t.text(),
+          ...t.timestamps(),
+        }))
+          .relations((message) => ({
+            author: message('authorId').belongsTo(() => UserTable('id')),
+          }))
+          .init((_orm, hooks) => init(hooks));
+
+        const GroupTable = defineTable('chat', (t) => ({
+          idOfChat: t.identity().primaryKey(),
+          title: t.text(),
+          chatKey: t.text(),
+          ...t.timestamps(),
+        })).relations((group) => ({
+          messages: group('idOfChat').hasMany(() => MessageTable('chatId')),
+        }));
+
+        return orchidORMWithAdapter(
+          { ...ormParams, schema, nestedCreateBatchMax: 1 },
+          { ...tables, message: MessageTable, group: GroupTable },
+        );
+      };
+
+      const groupData = { title: 'title', chatKey: 'key' };
+      const messageData = { messageKey: 'key', text: 'text' };
+
+      it('should set values when the related table has only a `before` hook', async () => {
+        const orm = createGroupOrm((hooks) => {
+          hooks.beforeUpdate(({ set }) => set({ text: 'init hook' }));
+        });
+
+        const chatId = await orm.group.get('idOfChat').insert(groupData);
+        const ids = await orm.message.pluck('id').insertMany([
+          { ...messageData, chatId },
+          { ...messageData, chatId },
+        ]);
+
+        await orm.group.insertMany(
+          ids.map((id) => ({
+            ...groupData,
+            messages: {
+              connectOrCreate: [{ where: { id }, create: messageData }],
+            },
+          })),
+        );
+
+        expect(await orm.message.pluck('text')).toEqual([
+          'init hook',
+          'init hook',
+        ]);
+      });
+
+      it('should run for a record nested in `upsert` of a table without hooks', async () => {
+        const orm = createGroupOrm(() => {});
+
+        const upsert = (create: object) => ({
+          ...groupData,
+          messages: {
+            upsert: {
+              findBy: { id: 0 },
+              update: {},
+              create: { ...messageData, ...create },
+            },
+          },
+        });
+
+        await orm.group.insertMany([
+          upsert({}),
+          upsert({ author: { create: userData } }),
+          upsert({ authorId: () => orm.user.get('id').insert(userData) }),
+        ]);
+
+        expect(await orm.message.count()).toBe(3);
+        expect(await orm.user.pluck('password')).toEqual([
+          'init hook',
+          'init hook',
+        ]);
+      });
+    });
+
+    it('should run for a nested create when the parent selects the relation', async () => {
+      const beforeQuery = jest.fn();
+
+      const user = await orm.user
+        .create({ ...userData, posts: { create: [postData] } })
+        .select({ posts: (q) => q.posts.select('title') })
+        .beforeQuery(() => beforeQuery());
+
+      expect(user).toEqual({ posts: [{ title: 'title' }] });
+      expect(calls).toEqual(createHooks);
+      // for the `INSERT`, and for the `SELECT` that loads the relation
+      expect(beforeQuery).toHaveBeenCalledTimes(2);
+    });
+
+    it('should set values of the related table in a nested create of any depth', async () => {
+      const create = { ...userData, posts: { create: [postData] } };
+
+      for (const user of [
+        { create },
+        { connectOrCreate: { where: { id: 0 }, create } },
+      ]) {
+        const profile = await orm.profile.create({ profileKey: 'key', user });
+
+        const posts = await orm.profile.queryRelated('posts', profile);
+
+        expect(posts).toMatchObject([{ title: 'title', body: 'init hook' }]);
+      }
+    });
+
+    it('should set values when `queryRelated` creates a record for a column value', async () => {
+      const user = await orm.user.create(userData);
+
+      await orm.user.create({
+        ...userData,
+        name: () =>
+          orm.user.queryRelated('posts', user).create(postData).get('title'),
+      });
+
+      const posts = await orm.user.queryRelated('posts', user);
+
+      expect(posts).toMatchObject([{ title: 'title', body: 'init hook' }]);
+    });
+
+    it('should run for `queryRelated` and `chain`, including `through` relations', async () => {
+      const withQueryHooks = (hooks: unknown[]) => [
+        'beforeQuery',
+        ...hooks.slice(0, 2),
+        'afterQuery',
+        hooks[2],
+      ];
+
+      const user = await orm.user.create({
+        ...userData,
+        profile: { create: { profileKey: 'key' } },
+      });
+      const profile = await orm.profile.where({ userId: user.id }).take();
+
+      calls.length = 0;
+      await orm.user.queryRelated('posts', user).create(postData);
+      expect(calls).toEqual(withQueryHooks(createHooks));
+
+      calls.length = 0;
+      await orm.profile
+        .queryRelated('posts', profile)
+        .where({ title: 'title' })
+        .update({ title: 'updated' });
+      expect(calls).toEqual(withQueryHooks(updateHooks));
+
+      calls.length = 0;
+      await orm.user
+        .find(user.id)
+        .chain('posts')
+        .where({ title: 'updated' })
+        .delete();
+      expect(calls).toEqual(withQueryHooks(deleteHooks));
+    });
+
+    it('should run `afterCreate` for a write through a relation in `union`', async () => {
+      const user = await orm.user.create(userData);
+      calls.length = 0;
+
+      const res = await orm.post
+        .select('id')
+        .unionAll(
+          orm.user.queryRelated('posts', user).select('id').create(postData),
+        );
+
+      expect(res).toEqual([{ id: expect.any(Number) }]);
+      expect(calls).toContainEqual(['afterCreate', ['title']]);
+    });
+
+    it('should run for writes in `with`, `select`, and `where` of one query', async () => {
+      const user = await orm.user.create(userData);
+      const posts = orm.user.queryRelated('posts', user);
+      const data = { ...postData, body: 'init hook' };
+      calls.length = 0;
+
+      const query = orm.$qb
+        .with('newPost', posts.select('id', 'body').create(data))
+        .from('newPost')
+        .select('id', {
+          second: () => posts.get('id').create({ ...data, title: 'select' }),
+        })
+        .where({
+          body: () => posts.get('body').create({ ...data, title: 'where' }),
+        });
+
+      const id = expect.any(Number);
+      expect(await query).toEqual([{ id, second: id }]);
+      expect(await orm.post.count()).toBe(3);
+      expect(calls).toContainEqual([
+        'afterCreate',
+        expect.arrayContaining(['title', 'select', 'where']),
+      ]);
+    });
+
+    it('should run for a write in `where` when a direct write in `with` has an `after` hook', async () => {
+      const user = await orm.user.create(userData);
+      const data = { ...postData, body: 'init hook' };
+      calls.length = 0;
+
+      const query = orm.$qb
+        .with('newPost', orm.post.select('id', 'body').create(data))
+        .from('newPost')
+        .select('body')
+        .where({
+          body: () =>
+            orm.user
+              .queryRelated('posts', user)
+              .get('body')
+              .create({ ...data, title: 'where' }),
+        });
+
+      expect(await query).toEqual([{ body: 'init hook' }]);
+      expect(calls).toContainEqual([
+        'afterCreate',
+        expect.arrayContaining(['title', 'where']),
+      ]);
+    });
+
+    it('should run when the parent returns a value of an SQL expression', async () => {
+      const value = await orm.user
+        .get(sql`1 + 1`.type((t) => t.integer()))
+        .create({ ...userData, posts: { create: [postData] } });
+
+      expect(value).toBe(2);
+      expect(calls).toEqual(createHooks);
+    });
+
+    it('should return all columns of a query as `json` when it writes through a relation in `where`', async () => {
+      const user = await orm.user.create({ ...userData, name: 'init hook' });
+
+      const res = await orm.user
+        .select('id', 'name')
+        .where({
+          name: () =>
+            orm.user.queryRelated('posts', user).get('body').create(postData),
+        })
+        .json();
+
+      expect(res).toEqual([{ id: user.id, name: 'init hook' }]);
+    });
+
+    it('should run when the parent returns all columns and a value under a new name', async () => {
+      const user = await orm.user
+        .select('*', { title: 'name' })
+        .create({ ...userData, posts: { create: [postData] } });
+
+      expect(user).toMatchObject({ name: 'name', title: 'name' });
+      expect(calls).toEqual(createHooks);
+    });
+
+    it('should run for reads with `queryRelated` and `chain`', async () => {
+      const user = await orm.user.create(userData);
+
+      calls.length = 0;
+      await orm.user.queryRelated('posts', user);
+      expect(calls).toEqual(['beforeQuery', 'afterQuery']);
+
+      calls.length = 0;
+      await orm.user.find(user.id).chain('posts');
+      expect(calls).toEqual(['beforeQuery', 'afterQuery']);
+    });
+
+    it('should not add columns required by a computed column to the result when reading a relation', async () => {
+      const user = await orm.user.create({
+        ...userData,
+        posts: { create: [postData] },
+      });
+
+      const posts = orm.user.queryRelated('posts', user);
+      // loads `body` for `label`
+      const source = orm.post.select('id', 'userId', 'label');
+
+      const [post1] = await posts.from(source);
+      const [post2] = await orm
+        .$from(source)
+        .where({ id: { in: posts.pluck('id') } });
+
+      expect(post1).not.toHaveProperty('body');
+      expect(post2).not.toHaveProperty('body');
+    });
+
+    it('should run for `hasOne` and `hasAndBelongsToMany` relations', async () => {
+      await orm.user.create({
+        ...userData,
+        profile: { create: { profileKey: 'key' } },
+        chats: { create: [{ title: 'title', chatKey: 'key' }] },
+      });
+
+      expect(calls).toEqual(['profile beforeCreate', 'chat beforeCreate']);
+    });
+
+    it('should run for a `belongsTo` relation together with hooks of columns', async () => {
+      const post = await orm.post.create({
+        ...postData,
+        user: { create: userData },
+      });
+
+      const user = await orm.post
+        .queryRelated('user', post)
+        .select('password', 'picture');
+
+      expect(user).toEqual({ password: 'init hook', picture: 'column hook' });
+    });
+
+    describe('one function for several hooks (#988, #1187)', () => {
+      const audit = jest.fn();
+      const auditedRows = () => audit.mock.calls.map(([rows]) => rows);
+
+      const PostTable = defineTable('post', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.integer().nullable(),
+        title: t.text(),
+        body: t.text(),
+        ...t.timestamps(),
+      })).init((_orm, hooks) => {
+        hooks.afterCreate(['title'], audit);
+        hooks.afterUpdate(['title'], audit);
+        hooks.afterDelete(['title'], audit);
+      });
+
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.integer().nullable(),
+        profileKey: t.text(),
+        ...t.timestamps(),
+      })).init((_orm, hooks) => {
+        hooks.afterCreate(['profileKey'], audit);
+      });
+
+      const UserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        userKey: t.text(),
+        password: t.text(),
+        ...t.timestamps(),
+      })).relations((user) => ({
+        profile: user('id').hasOne(() => ProfileTable('userId')),
+        posts: user('id').hasMany(() => PostTable('userId')),
+      }));
+
+      const orm = orchidORMWithAdapter(
+        { ...ormParams, schema },
+        { user: UserTable, profile: ProfileTable, post: PostTable },
+      );
+
+      beforeEach(() => {
+        audit.mockClear();
+      });
+
+      it('should call the function for every related table of a nested create', async () => {
+        await orm.user.insert({
+          ...userData,
+          posts: { create: [postData, postData] },
+          profile: { create: { profileKey: 'key' } },
+        });
+
+        expect(auditedRows()).toHaveLength(2);
+        expect(auditedRows()).toEqual(
+          expect.arrayContaining([
+            [{ title: 'title' }, { title: 'title' }],
+            [{ profileKey: 'key' }],
+          ]),
+        );
+      });
+
+      it('should call the function for every operation of a nested update', async () => {
+        const userId = await orm.user.get('id').insert(userData);
+        await orm.post.insertMany([
+          { ...postData, userId, title: 'post 1' },
+          { ...postData, userId, title: 'post 2' },
+        ]);
+
+        audit.mockClear();
+        await orm.user.find(userId).update({
+          posts: {
+            create: [postData],
+            update: { where: { title: 'post 1' }, data: { title: 'updated' } },
+            delete: { title: 'post 2' },
+          },
+        });
+
+        expect(auditedRows()).toEqual([
+          [{ title: 'title' }],
+          [{ title: 'updated' }],
+          [{ title: 'post 2' }],
+        ]);
+      });
+
+      it('should pass records written through a relation only to hooks from `init`', async () => {
+        const user = await orm.user.create(userData);
+        const id = await orm.post
+          .get('id')
+          .insert({ ...postData, userId: user.id });
+        const notify = jest.fn();
+
+        audit.mockClear();
+        await orm.user
+          .with(
+            'direct',
+            orm.post
+              .where({ id: 0 })
+              .select('id')
+              .afterUpdate(['body'], notify)
+              .update({ title: 'direct' }),
+          )
+          .with(
+            'related',
+            orm.user
+              .queryRelated('posts', user)
+              .where({ id })
+              .select('id')
+              .update({ title: 'related' }),
+          )
+          .count();
+
+        expect(auditedRows()).toEqual([[{ id, title: 'related' }]]);
+        expect(notify).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -771,6 +771,7 @@ const privateOrchidORMWithAdapter = <
 
   setDbAwareInstance?.(result as never);
 
+  const initHooks = new Map<Query, QueryData>();
   const initItems = [
     [tableInstances, result, true],
     [viewInstances, result.$views, false],
@@ -789,6 +790,7 @@ const privateOrchidORMWithAdapter = <
         table.init(result);
         // assign before and after hooks from table.query to the table base query
         Object.assign(queries[key].baseQuery.q, table.q);
+        initHooks.set(queries[key], table.q);
         if (!isTable) {
           queries[key].internal.viewData = getViewData(false, table);
         }
@@ -796,7 +798,48 @@ const privateOrchidORMWithAdapter = <
     }
   }
 
+  if (initHooks.size) {
+    for (const [items, queries] of initItems) {
+      for (const key in items) {
+        addInitHooksToRelations(queries[key], initHooks);
+      }
+    }
+  }
+
   return result as unknown as OrchidORM<T, V>;
+};
+
+/**
+ * Adds the hooks that related tables registered in `init` to the relation
+ * queries of a table: `applyRelations` creates these queries before `init`.
+ */
+const addInitHooksToRelations = (
+  dbTable: Query,
+  initHooks: Map<Query, QueryData>,
+) => {
+  const relations = dbTable.relations as unknown as Record<
+    string,
+    { table: Query; query: Query }
+  >;
+  for (const name in relations) {
+    const { table, query } = relations[name];
+    const hooks = initHooks.get(table) as RecordUnknown | undefined;
+    if (!hooks) continue;
+
+    const q = query.q as unknown as RecordUnknown;
+    for (const key in hooks) {
+      if (key.startsWith('after')) query.q.hasInitAfterHooks = true;
+
+      const added = hooks[key] as Iterable<unknown>;
+      const existing = q[key] as Iterable<unknown> | undefined;
+      // the query already has hooks of columns, such as `setOnCreate`
+      q[key] = !existing
+        ? added
+        : added instanceof Set
+          ? new Set([...existing, ...added])
+          : [...existing, ...added];
+    }
+  }
 };
 
 export const orchidORMWithAdapter = <

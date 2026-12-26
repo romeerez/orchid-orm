@@ -31,7 +31,7 @@ import {
   NestedInsertManyItems,
   NestedUpdateManyUpsert,
   makeRawSqlPlaceholders,
-  queryUnionAll,
+  queryAllByIndex,
   setRawSqlPlaceholdersFromCte,
 } from '../common/utils';
 import { HasManyNestedInsert } from '../has-many/has-many.create';
@@ -528,7 +528,7 @@ export const nestedInsert = ({
         }
       }
 
-      connected = (await queryUnionAll(queries, indexAs)) as RecordUnknown[];
+      connected = (await queryAllByIndex(queries, indexAs)) as RecordUnknown[];
     } else {
       connected = [];
     }
@@ -561,7 +561,7 @@ export const nestedInsert = ({
         }
       }
 
-      connectOrCreated = await queryUnionAll(queries, indexAs);
+      connectOrCreated = await queryAllByIndex(queries, indexAs);
     } else {
       connectOrCreated = [];
     }

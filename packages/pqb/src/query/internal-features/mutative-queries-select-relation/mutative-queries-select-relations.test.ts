@@ -521,6 +521,21 @@ describe('mutative queries select relations', () => {
         const all = await db.user.select('Name');
         expect(all).toEqual([]);
       });
+
+      it('all columns and a value of a relation under a new name (#1160)', async () => {
+        const post = await db.post.create({
+          Title: 'post',
+          Body: 'body',
+          user: { create: UserData },
+        });
+
+        const res = await db.post
+          .find(post.Id)
+          .select('*', { userName: (q) => q.user.get('Name') })
+          .delete();
+
+        expect(res).toEqual({ ...post, userName: UserData.Name });
+      });
     });
 
     describe('should not delete if related required record is not found', () => {

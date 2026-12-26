@@ -1,4 +1,5 @@
 import { addTopCte, addTopCteSql } from '../basic-features/cte/cte.sql';
+import { getHookDataNullSql } from '../extra-features/hooks/hooks.sql';
 import { QueryData, QueryType } from '../query-data';
 import { ToSQLCtx } from './to-sql';
 
@@ -29,6 +30,9 @@ export const wrapMainQueryInCte = (
 
   if (!isSubSql && !ctx.cteName) {
     const addNull = ctx.topCtx.cteHooks?.hasSelect;
-    ctx.sql = [`SELECT *${addNull ? ', NULL' : ''} FROM ${as}`];
+    if (ctx.selectedAll) ctx.selectedAllFrom = as;
+    ctx.sql = [
+      `SELECT *${addNull ? `, ${getHookDataNullSql(q)}` : ''} FROM ${as}`,
+    ];
   }
 };
