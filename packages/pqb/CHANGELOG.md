@@ -1,5 +1,34 @@
 # pqb
 
+## 0.73.60
+
+### Patch Changes
+
+- f167fb5d: Fix `delete` ignoring `find` and other conditions when a `join` has raw SQL with `OR` (#1176)
+- f8b59663: Fix `delete` removing all records when it selects a relation and conditions are empty (#1162)
+- cb026d0f: Fix `delete` that selects a relation: it could delete the wrong record after a similar query selected the primary key under another name (#1163), or when it selected a runtime computed column of a joined table (#1168). It also returned extra columns, and passed wrong values to `afterDelete` hooks (#1120)
+
+  Fix missing values of runtime computed columns that the main query selects under the name of another column (#1120)
+
+- c0c41030: Fix `delete` removing extra records when it selects a relation and the primary key has `selectSql` (#1170)
+- b2a9954b: Fix `after` hooks of sub-queries: call a function shared by several tables or operations for each of them, and pass only the records of the sub-queries that have the hook (#988, #1187)
+- b7bb656e: Run hooks registered in `init` for writes through relations: nested `create`, `update`, and `delete`, `queryRelated`, and `chain`. Reads with `queryRelated` and `chain` run `beforeQuery` and `afterQuery` (#952)
+
+  Fix `union`, `intersect`, and `except` in a query that runs `after` hooks of a write: they failed, or saved the record but returned wrong data (#1127)
+
+  Fix `get` and `pluck` of an unnamed SQL expression in a query that runs `after` hooks of a sub-query: the value was lost, and `undefined` was returned instead (#1134)
+
+  Fix `json()` of a query that returns several columns and has a sub-query with `after` hooks in `where` or `select`: it failed with `each UNION query must have the same number of columns` (#952)
+
+  Fix `each UNION query must have the same number of columns` when a query selects `'*'` together with a value under a new name, and it deletes a record or has a sub-query with `after` hooks in `where` or in its data (#1160)
+
+  Fix `create` and `update` that return all columns and have nested writes: they could fail with `each UNION query must have the same number of columns` when the main table has columns in the database that are not defined in the code (#952)
+
+- a66f7508: Fix wrong values when names in `select` overlap with columns that `after` hooks or runtime computed columns require (#1121, #1151)
+- 8e3d0bf2: Fix extra and missing columns in the result of a query that has a sub-query (#1109)
+- d23a21d1: Fix skipped `parse` of a column selected with `get` or `pluck` when an `after` hook requires columns, and of `pluck` with the Bun adapter (#1104)
+- 2480f9f1: Fix `setOnUpdate`, `setOnCreate`, and `before` hooks with `set` applying values only to the first of several nested writes to the same table (#1113)
+
 ## 0.73.59
 
 ### Patch Changes

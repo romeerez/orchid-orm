@@ -1,5 +1,21 @@
 # rake-db
 
+## 2.37.72
+
+### Patch Changes
+
+- Updated dependencies [f167fb5d]
+- Updated dependencies [f8b59663]
+- Updated dependencies [cb026d0f]
+- Updated dependencies [c0c41030]
+- Updated dependencies [b2a9954b]
+- Updated dependencies [b7bb656e]
+- Updated dependencies [a66f7508]
+- Updated dependencies [8e3d0bf2]
+- Updated dependencies [d23a21d1]
+- Updated dependencies [2480f9f1]
+  - pqb@0.73.60
+
 ## 2.37.71
 
 ### Patch Changes
