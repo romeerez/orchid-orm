@@ -103,10 +103,17 @@ export const pushDeleteSql = (
         joinSet.add(key);
       }
       targets.push(join.target);
-      conditions = joinConditions(conditions, join.on);
 
-      // the join that loads selected relations doesn't permit `delete`
-      if (join.on && item !== selectRelations?.join) hasJoinConditions = true;
+      if (join.on) {
+        // `join.on` can be a string of raw SQL with `OR`. Passing it as `or`
+        // adds parentheses when there are other conditions.
+        conditions = joinConditions(conditions, {
+          or: conditionToSql(join.on),
+        });
+
+        // the join that loads selected relations doesn't permit `delete`
+        if (item !== selectRelations?.join) hasJoinConditions = true;
+      }
     }
 
     if (targets.length) {

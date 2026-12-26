@@ -4,6 +4,7 @@ import {
   db,
   expectSql,
   ProfileData,
+  sql,
   useTestDatabase,
   UserData,
   UserDefaultSelect,
@@ -269,7 +270,7 @@ describe('delete', () => {
       `
         DELETE FROM "schema"."user" "User"
         USING "schema"."profile" "Profile"
-        WHERE "User"."id" = $1 AND "Profile"."user_id" = "User"."id"
+        WHERE "User"."id" = $1 AND ("Profile"."user_id" = "User"."id")
         RETURNING ${UserSelectAllWithTable}
       `,
       [1],
@@ -309,8 +310,10 @@ describe('delete', () => {
           DELETE FROM "schema"."profile" "Profile"
           USING "schema"."user" "User"
           WHERE ("Profile"."bio" = $3 OR "Profile"."bio" = $4)
-            AND "User"."id" = "Profile"."user_id"
-            AND ("User"."name" = $1 OR "User"."name" = $2)
+            AND (
+              "User"."id" = "Profile"."user_id"
+              AND ("User"."name" = $1 OR "User"."name" = $2)
+            )
           RETURNING "Profile"."bio" "Bio"
         `,
         ['Carl', 'Bob', 'actor', 'writer'],
@@ -365,8 +368,7 @@ describe('delete', () => {
           DELETE FROM "schema"."profile" "Profile"
           USING "schema"."user" "User", "schema"."user" "other"
           WHERE ("User"."id" = "Profile"."user_id" OR "User"."user_key" = "Profile"."profile_key")
-            AND "other"."id" = "Profile"."user_id"
-            AND "other"."name" = $1
+            AND ("other"."id" = "Profile"."user_id" AND "other"."name" = $1)
           RETURNING "Profile"."bio" "Bio"
         `,
         ['Bob'],
@@ -374,6 +376,47 @@ describe('delete', () => {
 
       expect(await q).toEqual([{ Bio: 'writer' }]);
       expect(await db.profile.pluck('Bio')).toEqual(['actor']);
+    });
+
+    it('should group raw SQL of a join', async () => {
+      const q = db.profile
+        .where({ Bio: 'actor' })
+        .join(
+          db.user,
+          sql`"User"."id" = "Profile"."user_id" OR "User"."name" = 'Bob'`,
+        )
+        .delete();
+
+      expectSql(
+        q.toSQL(),
+        `
+          DELETE FROM "schema"."profile" "Profile"
+          USING "schema"."user" "User"
+          WHERE "Profile"."bio" = $1
+            AND ("User"."id" = "Profile"."user_id" OR "User"."name" = 'Bob')
+        `,
+        ['actor'],
+      );
+
+      expect(await q).toBe(1);
+      expect(await db.profile.pluck('Bio')).toEqual(['writer']);
+    });
+
+    it('should group raw SQL of several joins', async () => {
+      const q = db.profile
+        .join(
+          db.user,
+          sql`"User"."id" = "Profile"."user_id" AND "User"."name" = 'Ann' OR "User"."name" = 'Carl'`,
+        )
+        .join(
+          db.user.as('other'),
+          sql`"other"."id" = "Profile"."user_id" OR "other"."name" = 'Bob'`,
+        )
+        .all()
+        .delete();
+
+      expect(await q).toBe(1);
+      expect(await db.profile.pluck('Bio')).toEqual(['writer']);
     });
 
     it('should not add parentheses to the only condition', () => {
