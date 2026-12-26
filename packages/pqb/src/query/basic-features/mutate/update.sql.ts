@@ -4,6 +4,7 @@ import {
   conditionToSql,
   joinConditions,
   pushWhereStatementSql,
+  WhereCheck,
   whereToSql,
 } from '../where/where.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
@@ -281,18 +282,17 @@ const pushUpdateWhereSql = (
   from?: unknown,
   fromWhereSql?: ConditionSql,
 ): void => {
-  const checkIfHasExplicitWhere: { value?: true } | undefined =
-    q.all || from ? undefined : {};
+  const whereCheck: WhereCheck | undefined = q.all || from ? undefined : {};
   const mainWhereSql = whereToSql(
     ctx,
     query,
     q,
     quotedAs,
     undefined,
-    checkIfHasExplicitWhere,
+    whereCheck,
   );
 
-  if (checkIfHasExplicitWhere && !checkIfHasExplicitWhere.value) {
+  if (whereCheck && !whereCheck.isExplicit) {
     throw new OrchidOrmInternalError(
       query as Query,
       `Dangerous update without conditions`,

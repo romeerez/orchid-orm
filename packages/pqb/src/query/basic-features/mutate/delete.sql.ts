@@ -3,6 +3,7 @@ import {
   conditionToSql,
   groupOr,
   joinConditions,
+  WhereCheck,
   whereToSql,
 } from '../where/where.sql';
 import { makeReturningSql } from './insert.sql';
@@ -75,6 +76,7 @@ export const pushDeleteSql = (
   }
 
   let conditions: ConditionSql | undefined;
+  let hasJoinConditions: boolean | undefined;
   if (join?.length) {
     const targets: string[] = [];
 
@@ -102,6 +104,9 @@ export const pushDeleteSql = (
       }
       targets.push(join.target);
       conditions = joinConditions(conditions, join.on);
+
+      // the join that loads selected relations doesn't permit `delete`
+      if (join.on && item !== selectRelations?.join) hasJoinConditions = true;
     }
 
     if (targets.length) {
@@ -109,18 +114,11 @@ export const pushDeleteSql = (
     }
   }
 
-  let checkIfHasExplicitWhere: { value?: boolean } | undefined;
+  const whereCheck: WhereCheck = selectRelations?.whereCheck || {};
+  const hasWhereItems = q.and?.length || q.or?.length || q.scopes;
 
   if (!selectRelations?.movedWhereToCte) {
-    checkIfHasExplicitWhere = {};
-    const whereSql = whereToSql(
-      ctx,
-      query,
-      q,
-      quotedAs,
-      undefined,
-      checkIfHasExplicitWhere,
-    );
+    const whereSql = whereToSql(ctx, query, q, quotedAs, undefined, whereCheck);
     if (whereSql) {
       ctx.sql.push(
         'WHERE',
@@ -130,15 +128,24 @@ export const pushDeleteSql = (
   }
 
   if (conditions) {
-    if (
-      !selectRelations?.movedWhereToCte &&
-      (q.and?.length || q.or?.length || q.scopes)
-    ) {
+    if (!selectRelations?.movedWhereToCte && hasWhereItems) {
       ctx.sql.push('AND', groupOr(conditions));
     } else {
       ctx.sql.push('WHERE', conditionToSql(conditions));
     }
-  } else if (!q.all && !checkIfHasExplicitWhere?.value) {
+  }
+
+  if (
+    !q.all &&
+    !whereCheck.isExplicit &&
+    // Joins permit `delete`, except next to conditions that give no SQL, such as
+    // `{ id: undefined }`. Without selected relations, SQL of such a `delete` is
+    // invalid: it has `AND` without `WHERE` (#854). It must not become valid here.
+    !(
+      hasJoinConditions &&
+      (!selectRelations || !hasWhereItems || whereCheck.hasSql)
+    )
+  ) {
     throw new OrchidOrmInternalError(
       query as Query,
       `Dangerous delete without conditions`,

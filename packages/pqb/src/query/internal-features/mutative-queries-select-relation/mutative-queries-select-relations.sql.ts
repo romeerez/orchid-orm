@@ -15,9 +15,12 @@ import { moveQueryToCte } from '../../basic-features/cte/move-mutative-query-to-
 import { ensureCTECount } from '../../extra-features/hooks/hooks.sql';
 import { JoinItem } from '../../basic-features/join/join.sql';
 import { getQueryAs } from '../../basic-features/as/as';
+import { WhereCheck } from '../../basic-features/where/where.sql';
 
 export interface MutativeQueriesSelectRelationsQueryData {
   selectRelation?: true;
+  // is set on the CTE that receives the conditions of `delete`
+  whereCheck?: WhereCheck;
 }
 
 export interface MutativeQueriesSelectRelationsSqlProp {
@@ -66,6 +69,7 @@ export const handleDeleteSelectRelationsSqlState = (
       join: JoinItem;
       joinedShape: string;
       movedWhereToCte: boolean;
+      whereCheck: WhereCheck;
       addReturning: string;
     }
   | undefined => {
@@ -74,6 +78,7 @@ export const handleDeleteSelectRelationsSqlState = (
 
   const selectPrimaryKeysQuery = prepareSubQueryForSql(query, _clone(query));
   selectPrimaryKeysQuery.q.valuesJoinedAs = undefined;
+  const whereCheck: WhereCheck = (selectPrimaryKeysQuery.q.whereCheck = {});
 
   const primaryKeys = requirePrimaryKeys(
     query as Query,
@@ -126,6 +131,7 @@ export const handleDeleteSelectRelationsSqlState = (
     join,
     joinedShape: cteAs,
     movedWhereToCte: true,
+    whereCheck,
     addReturning: relKeys.map((key) => `${cteAs}."${key}"`).join(', '),
   };
 };
