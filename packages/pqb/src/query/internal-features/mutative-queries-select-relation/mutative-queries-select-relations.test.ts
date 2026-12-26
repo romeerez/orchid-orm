@@ -618,6 +618,130 @@ describe('mutative queries select relations', () => {
       });
     });
 
+    describe('when `where` does not limit the records', () => {
+      const createPosts = async () => {
+        const UserId = await db.user.get('Id').create(UserData);
+        await db.post.insertMany(
+          ['one', 'two'].map((Body) => ({
+            ...PostData,
+            UserId,
+            Title: UserData.UserKey,
+            Body,
+          })),
+        );
+      };
+
+      it.each([
+        ['empty', () => db.post.where({})],
+        ['undefined', () => db.post.where({ Id: undefined })],
+        ['nested', () => db.post.where({ OR: [{}, { Id: undefined }] })],
+        ['empty `whereNotIn`', () => db.post.whereNotIn('Id', [])],
+        ['empty `notIn`', () => db.post.where({ Id: { notIn: [] } })],
+        ['`limit`', () => db.post.where({ Id: undefined }).limit(1)],
+      ])('should throw and keep all records (%s)', async (_, getQuery) => {
+        await createPosts();
+
+        for (const q of [
+          getQuery()
+            .select('Id', { user: (q) => q.user.select('Name') })
+            .delete(),
+          getQuery()
+            .delete()
+            .select('Id', { user: (q) => q.user.select('Name') }),
+        ]) {
+          await expect(q).rejects.toThrow(
+            'Dangerous delete without conditions',
+          );
+        }
+
+        expect(await db.post.count()).toBe(2);
+      });
+
+      it('should throw and keep all records when `where({ Id: undefined })` follows a `join`', async () => {
+        await createPosts();
+
+        const q = db.post
+          .join(db.user, 'Id', 'UserId')
+          .where({ Id: undefined })
+          .select('Id', { user: (q) => q.user.select('Name') })
+          .delete();
+
+        await expect(q).rejects.toThrow('Dangerous delete without conditions');
+        expect(await db.post.count()).toBe(2);
+      });
+
+      const joinProfile = () =>
+        db.post.join(
+          db.profile.where({ Bio: ProfileData.Bio }),
+          'UserId',
+          'UserId',
+        );
+
+      it.each([
+        ['empty `notIn`', () => joinProfile().where({ Id: { notIn: [] } })],
+        ['no arguments', () => joinProfile().where(...[])],
+      ])(
+        'should delete only records that match a `join` (%s)',
+        async (_, getQuery) => {
+          await createPosts();
+          const { Id: UserId } = await db.user.create({
+            ...UserData,
+            Name: 'other',
+            profile: { create: ProfileData },
+            posts: { create: [PostData] },
+          });
+
+          const res = await getQuery()
+            .select('UserId', { user: (q) => q.user.select('Name') })
+            .delete();
+
+          expect(res).toEqual([{ UserId, user: { Name: 'other' } }]);
+          expect(await db.post.order('Body').pluck('Body')).toEqual([
+            'one',
+            'two',
+          ]);
+        },
+      );
+
+      it('should delete all records after explicit `all`', async () => {
+        await createPosts();
+
+        const res = await db.post
+          .all()
+          .where({ Id: undefined })
+          .select({ user: (q) => q.user.select('Name') })
+          .delete();
+
+        expect(res).toEqual([
+          { user: { Name: UserData.Name } },
+          { user: { Name: UserData.Name } },
+        ]);
+        expect(await db.post.count()).toBe(0);
+      });
+
+      it('should delete only the records returned by `queryRelated`', async () => {
+        await createPosts();
+        const user = await db.user.create({
+          ...UserData,
+          posts: { create: [PostData] },
+        });
+
+        const res = await db.user
+          .queryRelated('posts', user)
+          .where({ Id: undefined })
+          .select('Body', { user: (q) => q.user.select('Name') })
+          .delete();
+
+        expect(res).toEqual([
+          { Body: PostData.Body, user: { Name: UserData.Name } },
+        ]);
+        expect(await db.post.order('Body').pluck('Body')).toEqual([
+          'one',
+          'two',
+        ]);
+      });
+    });
+
     describe('should work in soft delete: it includes deleted records of the main table to query relations after soft deleting it', () => {
       it('belongsTo', async () => {
         const message = await db.message.create({

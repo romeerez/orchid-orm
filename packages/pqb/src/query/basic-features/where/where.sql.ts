@@ -75,6 +75,14 @@ interface QueryDataForWhere extends QueryDataAliases {
   outerAliases?: QueryData['outerAliases'];
   parsers?: ColumnsParsers;
   valuesJoinedAs?: RecordString;
+  whereCheck?: WhereCheck;
+}
+
+export interface WhereCheck {
+  // `where` has conditions that permit `update` or `delete`
+  isExplicit?: boolean;
+  // `where` has SQL, even if it doesn't permit them, such as `true`
+  hasSql?: boolean;
 }
 
 interface QueryDataWithLanguage extends QueryDataForWhere {
@@ -114,7 +122,14 @@ export const pushWhereStatementSql = (
   query: QueryDataForWhere,
   quotedAs?: string,
 ) => {
-  const res = whereToSql(ctx, table, query, quotedAs);
+  const res = whereToSql(
+    ctx,
+    table,
+    query,
+    quotedAs,
+    undefined,
+    query.whereCheck,
+  );
   if (res) {
     ctx.sql.push('WHERE', conditionToSql(res));
   }
@@ -140,15 +155,15 @@ export const whereToSql = (
   query: QueryDataForWhere,
   quotedAs?: string,
   parens?: boolean,
-  checkIfHasExplicitWhere?: { value?: boolean },
+  whereCheck?: WhereCheck,
 ): ConditionSql | undefined => {
   let sql: ConditionSql | undefined;
 
   if (query.scopes) {
     sql = andOrToSql(ctx, table, query, quotedAs, true);
 
-    if (checkIfHasExplicitWhere && sql && !matchesAllByEmptyNotIn(query)) {
-      checkIfHasExplicitWhere.value = true;
+    if (whereCheck && sql && !matchesAllByEmptyNotIn(query)) {
+      whereCheck.isExplicit = true;
     }
 
     const data = Object.create(query);
@@ -162,22 +177,24 @@ export const whereToSql = (
         sql = joinConditions(sql, scopeSql);
 
         if (
-          checkIfHasExplicitWhere &&
+          whereCheck &&
           key !== 'default' &&
           key !== 'nonDeleted' &&
           !matchesAllByEmptyNotIn(data)
         ) {
-          checkIfHasExplicitWhere.value = true;
+          whereCheck.isExplicit = true;
         }
       }
     }
   } else {
     sql = andOrToSql(ctx, table, query, quotedAs, parens);
 
-    if (checkIfHasExplicitWhere && sql && !matchesAllByEmptyNotIn(query)) {
-      checkIfHasExplicitWhere.value = true;
+    if (whereCheck && sql && !matchesAllByEmptyNotIn(query)) {
+      whereCheck.isExplicit = true;
     }
   }
+
+  if (whereCheck && sql) whereCheck.hasSql = true;
 
   return sql;
 };
