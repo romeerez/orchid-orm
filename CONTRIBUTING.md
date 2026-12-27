@@ -1,116 +1,100 @@
 # Contributing
 
-## Clone the project
+To improve the docs only, skip the setup below and see [docs/README.md](./docs/README.md).
+
+## Picking an issue
+
+If you want to work on an existing issue that you haven't run into yourself, ask in the issue first and wait for a maintainer to reply.
+It may be a part of larger ongoing work.
+
+Please don't run an agent over our issue list and send us the output.
+Checking such PRs often takes maintainers more time than fixing the problem.
+
+## Keeping PRs focused
+
+Prefer the smallest fix that solves the problem correctly.
+
+Features of Orchid ORM interact in many ways, so while fixing one bug you may discover others.
+If they exist on `main` and your changes don't make them worse, please report them as separate issues instead of fixing them in the same PR.
+We appreciate these reports!
+
+A broader fix is welcome when it's justified, for example when several bugs share the same root cause.
+
+## Using AI
+
+Using AI is welcome. We use it a lot ourselves.
+However, a single model, even a very capable one, routinely misses edge cases and regressions in its own work here, even when all tests pass.
+
+If AI wrote the code, it must be reviewed by a top-tier model from a different model family.
+For example, if Claude Opus wrote a fix, have a flagship GPT model review it, or vice versa.
+Fix the valid findings, have the reviewer check the fixes, and repeat as needed.
+
+Any way of doing it is fine, including by hand. Tools such as these can help:
+
+- [codex-plugin-cc](https://github.com/openai/codex-plugin-cc): Codex reviews the work of Claude Code.
+- [cross-review](https://github.com/lploc94/cross-review): Claude Code, Codex, and Antigravity review each other's work.
+- [agent-review](https://github.com/IlyaSemenov/agent-review-skill): Claude Code, Codex, OpenCode, or pi reviews the work of your agent.
+
+[AGENTS.md](./AGENTS.md) and [REVIEW.md](./REVIEW.md) have the detailed rules for agents and reviewers.
+
+We may close PRs that don't follow these guidelines without review.
+
+## Development setup
+
+You need Node.js 24, pnpm 10, and PostgreSQL 15 or newer with the PostGIS and pgvector extensions.
 
 ```sh
 git clone https://github.com/romeerez/orchid-orm.git
 cd orchid-orm
-```
 
-## Updating documentation
-
-If you only wish to enhance the docs, there is no need to set up monorepo, head directly to the [docs README.md](./docs/README.md).
-
-## Development setup
-
-It's being developed with node.js v18, but other versions should work fine as well.
-
-```sh
-# enable corepack
+# provides the right version of pnpm
 corepack enable
 
-# if not using corepack, install pnpm manually
-npm i -g pnpm@9
-
-# install deps
 pnpm i
 ```
 
-Minimal Postgres version for all tests to pass is 15, install it on your machine, or run it with docker:
+To run PostgreSQL with Docker:
 
 ```sh
-# start postgres
 docker compose -f docker-compose.pg.yml up -d
-# stop it later
-docker compose -f docker-compose.pg.yml down
+
+# install the extensions, needed once per container
+docker compose -f docker-compose.pg.yml exec postgres sh -c 'apt-get update && apt-get install -y --no-install-recommends postgresql-$PG_MAJOR-postgis-3 postgresql-$PG_MAJOR-pgvector'
 ```
 
-Copy `.env.example` to `.env` and change the database URLs in it. Leave it unchanged if you're running a database with Docker.
+Copy `.env.example` to `.env`. If you don't use Docker, change the database URLs in it:
 
-`PG_URL` will have tables for testing.
-`PG_GENERATE_URL` is for testing code generator, won't have tables.
+- `PG_URL` is the main database for tests.
+- `PG_GENERATE_URL` is a prefix for empty databases that the tests of the migration generator use.
 
-Create a database, unless running it with the Docker, with a command:
+Create the databases and apply migrations:
 
 ```sh
 pnpm db create
-```
-
-Apply db migrations with command:
-
-```sh
 pnpm db migrate
 ```
 
-Run all tests in every package:
+## Running checks
 
 ```sh
-pnpm check
-```
+# test and type-check the packages with uncommitted changes, and those that depend on them
+# (needs Bun if you change database adapters)
+pnpm verify
 
-Check for types correctness with the command:
-
-```sh
-pnpm types
-```
-
-To run the `check` or `types` only for a specific package, add a package dir name before the command:
-
-```sh
-# run tests only for pqb
+# run all tests of a package, or a single test file
 pnpm pqb check
-# run tests only for orchid-orm
-pnpm orm check
-# check types only in rake-db
+pnpm orm check src/relations/belongs-to/belongs-to.test.ts
+
+# run a test file in watch mode
+pnpm pqb test select.test
+
+# check types of all packages, or of a single one
+pnpm types
 pnpm rake-db types
 ```
 
-When working on some feature or fixing some bug, add `it.only` to some test and run tests for a specific file in a watch mode with the command:
+## Adding a changeset
 
-```sh
-# run tests in a watch mode for the select.test.ts file of pqb
-pnpm pqb t select.test
-# run tests in a watch mode for the belongsTo.test.ts file of pqb
-pnpm orm t belongsTo.test
-```
-
-## VSCode Dev Container setup
-
-For an isolated dev environment that automatically starts Postgres on launch for you:
-
-1. `F1` in VSCode and start typing `Dev Containers: Clone Repository in Named Container Volume` to run the command.
-2. For the repo, paste `git@github.com:romeerez/orchid-orm.git` if you're using ssh.
-3. Click `Create a new volume...` and name it `orchid` and the folder name as `orchid`.
-
-This will also start a PGAdmin4 process, access it by visiting http://localhost:5433/.
-
-Note: if you can't see `Dev Containers` in the `F1` menu, follow [this guide](https://code.visualstudio.com/docs/devcontainers/tutorial) to install the needed extension.
-In the OSS version of VSCode the extension may be not available.
-
-## Committing changes
-
-Run `pnpm changeset` to choose packages to add a changelog to:
-
-```sh
-pnpm changeset
-```
-
-It will ask to select packages for `major`, `minor`, and `patch` changes.
-Hit enter twice to skip `major` and `minor`, as usually we do small changes, hit `space` to select all modified packages for a patch change,
-and enter a changelog message.
-
-This message can be edited later in the `.changeset` file.
-
-Briefly describe what this change is about, add `(#123)` GitHub issue number to it.
-
-Now add stage all changed files with `git add .`, commit with the same message, `(#123)` GitHub issue number is better to be included here as well.
+If you add a feature or fix a bug in a published package, run `pnpm changeset`.
+Select the packages that you changed and the type of the release, usually `patch`.
+Describe the change briefly, with the issue number such as `(#123)`.

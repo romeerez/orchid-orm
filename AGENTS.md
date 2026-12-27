@@ -107,7 +107,7 @@ pnpm doc                            # VitePress development server
 pnpm doc:build                      # build documentation
 ```
 
-For database-backed work, start PostgreSQL 15+ (for example `docker compose -f docker-compose.pg.yml up -d`), copy `.env.example`, then run `pnpm db create` and `pnpm db migrate`. Set `ADAPTER=postgres-js`, `ADAPTER=postgres-js-v3`, `ADAPTER=node-postgres`, or `ADAPTER=bun` for adapter-sensitive tests.
+For database-backed work, set up PostgreSQL as described in `CONTRIBUTING.md`. Set `ADAPTER=postgres-js`, `ADAPTER=postgres-js-v3`, `ADAPTER=node-postgres`, or `ADAPTER=bun` for adapter-sensitive tests.
 
 ## Code Conventions & Common Patterns
 
@@ -132,6 +132,8 @@ For database-backed work, start PostgreSQL 15+ (for example `docker compose -f d
 - `jest.config.mjs`, `jest-setup.ts`, `jest-load-env.cjs` — shared test configuration and environment.
 - `packages/pqb/src/public.ts`, `packages/pqb/src/internal.ts` — public and first-party `pqb` boundaries.
 - `docs/src/.vitepress/config.mts` — documentation navigation.
+- `CONTRIBUTING.md` — contribution policy and development setup for people.
+- `REVIEW.md` — guidelines for reviewers of a change.
 - `.omp/RULES.md` — short, sticky requirements that must remain active throughout long agent sessions.
 
 ## Runtime/Tooling Preferences
@@ -154,6 +156,19 @@ All packages use Jest. Tests are colocated under `packages/**/src/**/*.test.ts` 
 - Tests must defend observable public SQL, runtime, migration, or type behavior. Avoid assertions tied only to internal implementation.
 - Do not pass a newly constructed error with a `cause` to `toThrow`: under the Bun runtime it also compares engine-specific error properties and fails intermittently. Assert the class with `toBeInstanceOf` and the fields with `toMatchObject`; passing the thrown instance itself to `toThrow` is fine.
 
+## Scope of Changes
+
+Make the smallest change that correctly fixes the requested problem at its root cause. Do not add unrelated fixes, refactoring, or improvements.
+
+When implementation or review uncovers another bug, check whether it reproduces on a clean `main`:
+
+- If your change introduces the bug or makes it worse, fix it in the same PR. If the user decides to leave it, describe it in the PR.
+- If the bug exists on `main` independently of your change, do not fix it. Report it as a separate issue, investigate it no further than the report needs, and return to the task.
+
+Before reporting a bug, search the existing issues. If one already covers it, do not open another. Otherwise, include a minimal reproduction, the expected and actual results, the `main` commit you tested, and the note `Found by AI while working on #<number>` with the issue or PR you are working on, or `Found by AI` if there is none. Add the `found by ai` label if you have permission. Unless the user has allowed you to open issues, give them the draft instead.
+
+A broader fix is acceptable when several bugs share the same root cause, or when the requested fix cannot work without it. Justify the scope in the PR description.
+
 ## Task Completion
 
 After a code changing task is ready, run a verification:
@@ -168,11 +183,29 @@ After successfully verifying a task, refresh the local GitNexus index if `.gitne
 node .gitnexus/run.cjs analyze
 ```
 
+## Independent Review
+
+Before submitting code written by AI, have it reviewed by a top-tier model from a different model family, with high reasoning or above where available. Another session or a subagent of the same model does not count.
+
+- Give the reviewer the original task, and tell it to follow `REVIEW.md`.
+- Investigate each finding instead of accepting it blindly. Fix the valid ones, and have the reviewer check the revision.
+- Repeat until the reviewer has checked the latest fixes and no valid findings within the scope of the change remain, except those that the user decided to leave.
+- If no such reviewer is available, tell the user that the review is still required. Never claim a review that did not happen.
+
+See `CONTRIBUTING.md` for tools that can run the review.
+
+## Code Review Rules
+
+When you review a change, follow `REVIEW.md`.
+
 ## Pull Request Descriptions
 
+- Follow `.github/pull_request_template.md`.
+- Report the models, reasoning levels, significant review findings, and remaining disagreements accurately.
+- Leave the motivation and the human check to the user: ask for them, and never invent them.
 - Describe the problem or the need in the present tense, and the change as what happens with this PR.
-- Show a change of behavior with an example of the code a user would write, rather than a bare sequence of internal calls. The example is optional when the issue already shows it. A refactor or a docs change may state its purpose directly.
-- Comment the significant steps of an example: what a call does, what fails or what it returns, and why, with the SQL when it helps. Declare every instance the example uses.
+- Show a change of behavior with an example of the code a user would write, rather than a bare sequence of internal calls. Keep it short, but include it even when the issue has one: the reviewer should see the change without opening the issue. Leave the full steps to reproduce in the issue. A refactor or a docs change may state its purpose directly.
+- Comment the significant steps of an example: what a call does, what fails or what it returns, and why, with the SQL when it helps. Declare every instance the example uses, or refer to the issue that declares it.
 - Check what each example claims: run it for runtime behavior, typecheck it for types. An example of a bug must reproduce it without this PR, and work with it. Name the drivers checked when the result differs between them.
 - State the conditions an example depends on, such as timing or the driver, instead of claiming that it always fails.
 - Keep sentences short, and give each idea its own paragraph.
