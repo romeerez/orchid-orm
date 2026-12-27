@@ -68,10 +68,24 @@ const addOrder = (
       order.normalization !== undefined
         ? `, ${addValue(ctx.values, order.normalization)}`
         : ''
-    }) ${order.dir || 'DESC'}`;
+    }) ${sortDirToSql(order.dir, 'DESC')}`;
   }
 
-  return `${columnToSqlNotSelect(ctx, data, data.selectShape, column, quotedAs, useSelectList)} ${
-    dir || 'ASC'
-  }`;
+  return `${columnToSqlNotSelect(ctx, data, data.selectShape, column, quotedAs, useSelectList)} ${sortDirToSql(
+    dir as SortDir | undefined,
+    'ASC',
+  )}`;
+};
+
+const sortDirRegex = /^(ASC|DESC)( NULLS (FIRST|LAST))?$/i;
+
+/**
+ * Validates a sort direction at runtime, because user input can bypass {@link SortDir}.
+ */
+const sortDirToSql = (dir: SortDir | undefined, defaultDir: SortDir) => {
+  if (!dir) return defaultDir;
+
+  if (typeof dir === 'string' && sortDirRegex.test(dir)) return dir;
+
+  throw new Error(`Invalid sort direction: ${JSON.stringify(dir)}`);
 };

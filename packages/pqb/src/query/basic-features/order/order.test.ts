@@ -64,6 +64,63 @@ describe('order', () => {
     }
   });
 
+  it('should use the default direction for an empty value', () => {
+    expectSql(
+      db.user
+        .select('Id')
+        .order({ Id: undefined, Name: '' } as never)
+        .toSQL(),
+      `
+        SELECT "User"."id" "Id" FROM "schema"."user" "User"
+        ORDER BY "User"."id" ASC, "User"."name" ASC
+      `,
+    );
+  });
+
+  it.each(['asc', 'desc nulls first', 'aSc NuLlS LaSt'])(
+    'should accept the valid direction `%s` that is not in `SortDir`',
+    (dir) => {
+      expectSql(
+        db.user
+          .select('Id')
+          .order({ Id: dir } as never)
+          .toSQL(),
+        `
+          SELECT "User"."id" "Id" FROM "schema"."user" "User"
+          ORDER BY "User"."id" ${dir}
+        `,
+      );
+    },
+  );
+
+  it.each([
+    'ASC, (select 1) --',
+    'ASC\n',
+    ' ASC',
+    'NULLS FIRST',
+    1,
+    {},
+    ['DESC'],
+  ])('should reject an invalid direction %j', (dir) => {
+    const order = { Id: dir } as never;
+    const message = 'Invalid sort direction';
+
+    expect(() => db.user.order(order).toSQL()).toThrow(message);
+    expect(() =>
+      db.user.select({ count: (q) => q.count('Id', { order }) }).toSQL(),
+    ).toThrow(message);
+    expect(() =>
+      db.user
+        .select({ count: (q) => q.count('*', { over: { order } }) })
+        .toSQL(),
+    ).toThrow(message);
+    expect(() =>
+      db.user
+        .search({ in: 'Name', query: 'query', order: { dir: dir as never } })
+        .toSQL(),
+    ).toThrow(message);
+  });
+
   it('adds order with raw sql', () => {
     const q = db.user.all();
     expectSql(
