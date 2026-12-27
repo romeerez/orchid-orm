@@ -6,7 +6,13 @@ description: Error handling with OrchidOrmError, NotFoundError, QueryError, catc
 
 `Orchid ORM` and a query builder `pqb` can throw errors of two classes (that you can import from 'orchid-orm'):
 
-`OrchidOrmError` - can be exposed to user, for now only `NotFoundError` extends it.
+`OrchidOrmError` - the base class for errors your application may expect, has several sub-classes:
+
+- `NotFoundError` - a record is not found, see [below](#global-error-handling).
+- `AfterCommitError` - an after-commit hook has failed, see [AfterCommitError](/guide/hooks#aftercommiterror).
+- `TransactionRolledBackError` - the transaction was rolled back instead of committed, see [recoverable query](/guide/transactions#recoverable-query).
+- `TransactionEndedError` - a query started after its transaction had ended, see [transaction](/guide/transactions#transaction).
+- `TestTransactionError` - an error of a [test transaction](/guide/transactions#testtransaction).
 
 `OrchidOrmInternalError` - should not be exposed, has several sub-classes:
 

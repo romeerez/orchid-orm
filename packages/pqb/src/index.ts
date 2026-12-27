@@ -514,8 +514,16 @@ export {
 
 // Error types
 export {
+  OrchidOrmError,
   OrchidOrmInternalError,
   NotFoundError,
   QueryError,
+  MoreThanOneRowError,
+  UnhandledTypeError,
+  TransactionEndedError,
   TransactionRolledBackError,
 } from './query/errors';
+export {
+  AfterCommitError,
+  type AfterCommitErrorResult,
+} from './query/basic-features/transaction/transaction';

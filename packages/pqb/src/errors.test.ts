@@ -1,5 +1,16 @@
 import { testDb, useTestDatabase, db } from 'test-utils';
-import { QueryError } from './query';
+import {
+  AfterCommitError,
+  MoreThanOneRowError,
+  NotFoundError,
+  OrchidOrmError,
+  OrchidOrmInternalError,
+  QueryError,
+  TestTransactionError,
+  TransactionEndedError,
+  TransactionRolledBackError,
+  UnhandledTypeError,
+} from 'pqb';
 
 describe('errors', () => {
   useTestDatabase();
@@ -78,4 +89,21 @@ describe('errors', () => {
       fourthColumn: true,
     });
   });
+
+  it.each([
+    NotFoundError,
+    AfterCommitError,
+    TransactionRolledBackError,
+    TransactionEndedError,
+    TestTransactionError,
+  ])('should export %p that extends OrchidOrmError', (errorClass) => {
+    expect(errorClass.prototype).toBeInstanceOf(OrchidOrmError);
+  });
+
+  it.each([QueryError, MoreThanOneRowError, UnhandledTypeError])(
+    'should export %p that extends OrchidOrmInternalError',
+    (errorClass) => {
+      expect(errorClass.prototype).toBeInstanceOf(OrchidOrmInternalError);
+    },
+  );
 });

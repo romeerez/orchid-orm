@@ -10,7 +10,7 @@ import {
   UserData,
   UserSelectAll,
 } from 'test-utils';
-import { AfterCommitError } from './transaction';
+import { AfterCommitError, AfterCommitErrorResult } from 'pqb';
 import { noop } from '../../../utils';
 import { TransactionRolledBackError } from '../../errors';
 import { createDbWithAdapter } from '../../db';
@@ -827,6 +827,10 @@ describe('transaction', () => {
         ...afterCommitSampleError,
         result: 'ok',
       });
+      assertType<
+        AfterCommitError['hookResults'][number],
+        AfterCommitErrorResult
+      >();
     });
   });
 
