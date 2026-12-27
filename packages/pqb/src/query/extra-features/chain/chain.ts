@@ -4,6 +4,7 @@ import { _queryAll } from '../../query.utils';
 import { QueryData } from '../../query-data';
 import { RelationConfigBase } from '../../relations';
 import { _applyRelationAliases, getQueryAs } from '../../basic-features/as/as';
+import { createInternalCondition } from '../../basic-features/where/internal-condition';
 import { markRelationConditions } from '../../basic-features/where/relation-conditions';
 
 export const _chain = (
@@ -40,12 +41,13 @@ export const _chain = (
     // but when called as a query chain like `q.user.profile` it should return many.
     const prevAnd = toTable.q.and;
     query = _queryWhere(_queryAll(toTable), [
-      {
+      createInternalCondition({
         EXISTS: {
           q: rel.reverseJoin(self, toTable),
+          s: false,
           outerAs: getQueryAs(toTable),
         },
-      },
+      }) as never,
     ]);
     markRelationConditions(query, prevAnd);
 

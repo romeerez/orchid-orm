@@ -1,6 +1,6 @@
 import { isQuery, Query } from '../../query';
 import { columnToSqlNotSelect } from '../../sql/column-to-sql';
-import { JoinItemArgs, processJoinItem } from '../join/join.sql';
+import { processJoinItem } from '../join/join.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
 import { JoinedShapes, QueryData, QueryScopeData } from '../../query-data';
 import { Column } from '../../../columns/column';
@@ -18,11 +18,15 @@ import {
   RecordUnknown,
   toArray,
 } from '../../../utils';
-import { WhereSearchItem } from '../../extra-features/search/search.sql';
 import { joinSubQuery } from '../join/join';
 import { ColumnsShape } from '../../../columns';
 import { isRelationCondition, RelationCondition } from './relation-conditions';
 import { emptyNotInCondition } from './empty-in';
+import {
+  InternalCondition,
+  isInternalCondition,
+  WhereOnJoinItem,
+} from './internal-condition';
 
 export type WhereItem =
   | {
@@ -35,36 +39,16 @@ export type WhereItem =
       AND?: MaybeArray<WhereItem>;
       OR?: MaybeArray<WhereItem>[];
       IN?: MaybeArray<WhereInItem>;
-      EXISTS?: MaybeArray<JoinItemArgs>;
-      ON?: WhereOnItem | WhereJsonPathEqualsItem;
-      SEARCH?: MaybeArray<WhereSearchItem>;
     }
   | Query
   | Expression
-  | RelationCondition;
+  | RelationCondition
+  | InternalCondition;
 
 export interface WhereInItem {
   columns: string[];
   values: unknown[][] | SubQueryForSql | Expression;
 }
-
-export type WhereJsonPathEqualsItem = [
-  leftColumn: string,
-  leftPath: string,
-  rightColumn: string,
-  rightPath: string,
-];
-
-export interface WhereOnItem {
-  joinFrom: WhereOnJoinItem;
-  from: string;
-  joinTo: WhereOnJoinItem;
-  to: string;
-  useOuterAliases?: true;
-  op?: string;
-}
-
-export type WhereOnJoinItem = { table?: string; q: { as?: string } } | string;
 
 interface QueryDataForWhere extends QueryDataAliases {
   and?: QueryData['and'];
@@ -283,7 +267,7 @@ const isUnrestrictedGroup = (and: WhereItem[]) => {
     if (!isColumnConditions(item)) return false;
 
     for (const key in item) {
-      const value = item[key];
+      const value = (item as RecordUnknown)[key];
       if (value === undefined) continue;
 
       // a special key such as `NOT` holds conditions rather than operators
@@ -303,10 +287,13 @@ const isUnrestrictedGroup = (and: WhereItem[]) => {
 
 /**
  * Whether `processWhere` reads the `where` item as conditions of columns, such as `{ id: 1 }`,
- * rather than as a relation condition, a sub-query, or an expression.
+ * rather than as a relation condition, an internal condition, a sub-query, or an expression.
  */
 const isColumnConditions = (item: WhereItem): item is RecordUnknown =>
-  !isRelationCondition(item) && !isQuery(item) && !isExpression(item);
+  !isRelationCondition(item) &&
+  !isInternalCondition(item) &&
+  !isQuery(item) &&
+  !isExpression(item);
 
 /**
  * Whether `processWhere` reads the value of a column condition as operators, such as `{ gt: 5 }`,
@@ -320,15 +307,7 @@ const isColumnOperators = (value: unknown): value is RecordUnknown =>
   !isQuery(value) &&
   !isExpression(value);
 
-const whereSpecialKeys = new Set([
-  'AND',
-  'OR',
-  'NOT',
-  'ON',
-  'IN',
-  'EXISTS',
-  'SEARCH',
-]);
+const whereSpecialKeys = new Set(['AND', 'OR', 'NOT', 'IN']);
 
 const processAnds = (
   and: WhereItem[],
@@ -388,6 +367,11 @@ const processWhere = (
     return;
   }
 
+  if (isInternalCondition(data)) {
+    ands.push(internalConditionToSql(ctx, table, query, data, quotedAs));
+    return;
+  }
+
   for (const key in data) {
     const value = (data as RecordUnknown)[key];
     if (value === undefined) continue;
@@ -407,89 +391,10 @@ const processWhere = (
     } else if (key === 'NOT') {
       const arr = toArray(value as MaybeArray<WhereItem>);
       ands.push(`NOT ${processAnds(arr, ctx, table, query, quotedAs, true)}`);
-    } else if (key === 'ON') {
-      if (Array.isArray(value)) {
-        const item = value as WhereJsonPathEqualsItem;
-        const leftColumn = columnToSqlNotSelect(
-          ctx,
-          query,
-          query.selectShape,
-          item[0],
-          quotedAs,
-        );
-
-        const leftPath = item[1];
-        const rightColumn = columnToSqlNotSelect(
-          ctx,
-          query,
-          query.selectShape,
-          item[2],
-          quotedAs,
-        );
-
-        const rightPath = item[3];
-
-        ands.push(
-          `jsonb_path_query_first(${leftColumn}, ${addValue(
-            ctx.values,
-            leftPath,
-          )}) = jsonb_path_query_first(${rightColumn}, ${addValue(
-            ctx.values,
-            rightPath,
-          )})`,
-        );
-      } else {
-        const item = value as WhereOnItem;
-        const joinAs = `"${getJoinItemSource(item.joinFrom)}"`;
-
-        const q: OnColumnToSQLQuery = item.useOuterAliases
-          ? {
-              joinedShapes: query.joinedShapes,
-              aliases: _getQueryOuterAliases(query),
-              selectShape: query.selectShape,
-            }
-          : query;
-
-        ands.push(
-          `${onColumnToSql(ctx, q, joinAs, item.from)} ${
-            item.op || '='
-          } ${onColumnToSql(ctx, q, joinAs, item.to)}`,
-        );
-      }
     } else if (key === 'IN') {
       toArray(value as MaybeArray<WhereInItem>).forEach((item) => {
         pushIn(ctx, query, ands, quotedAs, item);
       });
-    } else if (key === 'EXISTS') {
-      const joinItems = (
-        Array.isArray((value as unknown[])[0]) ? value : [value]
-      ) as JoinItemArgs[];
-
-      const joinSet = joinItems.length > 1 ? new Set<string>() : null;
-
-      for (const args of joinItems) {
-        const { target, on } = processJoinItem(
-          ctx,
-          table,
-          query,
-          args,
-          quotedAs,
-          true,
-        );
-
-        const sql = `EXISTS (SELECT 1 FROM ${target}${
-          on ? ` WHERE ${conditionToSql(on)}` : ''
-        })`;
-        if (joinSet) {
-          if (joinSet.has(sql)) continue;
-          joinSet.add(sql);
-        }
-
-        ands.push(sql);
-      }
-    } else if (key === 'SEARCH') {
-      const search = value as WhereSearchItem;
-      ands.push(`${search.vectorSQL} @@ "${search.as}"`);
     } else if (
       typeof value === 'object' &&
       value &&
@@ -512,6 +417,77 @@ const processWhere = (
       );
     }
   }
+};
+
+const internalConditionToSql = (
+  ctx: ToSQLCtx,
+  table: ToSQLQuery,
+  query: QueryDataWithLanguage,
+  data: InternalCondition,
+  quotedAs?: string,
+): string => {
+  if ('ON' in data) {
+    const item = data.ON;
+    if (Array.isArray(item)) {
+      const leftColumn = columnToSqlNotSelect(
+        ctx,
+        query,
+        query.selectShape,
+        item[0],
+        quotedAs,
+      );
+
+      const leftPath = item[1];
+      const rightColumn = columnToSqlNotSelect(
+        ctx,
+        query,
+        query.selectShape,
+        item[2],
+        quotedAs,
+      );
+
+      const rightPath = item[3];
+
+      return `jsonb_path_query_first(${leftColumn}, ${addValue(
+        ctx.values,
+        leftPath,
+      )}) = jsonb_path_query_first(${rightColumn}, ${addValue(
+        ctx.values,
+        rightPath,
+      )})`;
+    }
+
+    const joinAs = `"${getJoinItemSource(item.joinFrom)}"`;
+
+    const q: OnColumnToSQLQuery = item.useOuterAliases
+      ? {
+          joinedShapes: query.joinedShapes,
+          aliases: _getQueryOuterAliases(query),
+          selectShape: query.selectShape,
+        }
+      : query;
+
+    return `${onColumnToSql(ctx, q, joinAs, item.from)} ${
+      item.op || '='
+    } ${onColumnToSql(ctx, q, joinAs, item.to)}`;
+  }
+
+  if ('EXISTS' in data) {
+    const { target, on } = processJoinItem(
+      ctx,
+      table,
+      query,
+      data.EXISTS,
+      quotedAs,
+      true,
+    );
+
+    return `EXISTS (SELECT 1 FROM ${target}${
+      on ? ` WHERE ${conditionToSql(on)}` : ''
+    })`;
+  }
+
+  return `${data.SEARCH.vectorSQL} @@ "${data.SEARCH.as}"`;
 };
 
 const whereExprOrQuery = (

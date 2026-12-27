@@ -66,6 +66,7 @@ import { JoinItemArgs } from './join.sql';
 import { queryToSql } from '../../sql/sql';
 import { JoinValueDedupItem, pushQueryValueImmutable } from '../../query-data';
 import { ToSQLQuery } from '../../sql/to-sql';
+import { createInternalCondition } from '../where/internal-condition';
 import { QueryThenByQuery } from '../../then/then';
 
 // Type of column names of a `with` table, to use to join a `with` table by these columns.
@@ -1709,15 +1710,16 @@ const makeOnItem = (
   joinTo: PickQuerySelectable,
   joinFrom: PickQuerySelectable,
   args: OnArgs<QuerySelectable>,
-) => ({
-  ON: {
-    joinFrom,
-    from: args[0],
-    joinTo,
-    to: args.length === 2 ? args[1] : args[2],
-    op: args.length === 2 ? undefined : args[1],
-  },
-});
+) =>
+  createInternalCondition({
+    ON: {
+      joinFrom,
+      from: args[0],
+      joinTo,
+      to: args.length === 2 ? args[1] : args[2],
+      op: args.length === 2 ? undefined : args[1],
+    },
+  } as never);
 
 // Add `ON` statement.
 export const pushQueryOnForOuter = <T extends PickQuerySelectable>(
@@ -1727,15 +1729,19 @@ export const pushQueryOnForOuter = <T extends PickQuerySelectable>(
   leftColumn: string,
   rightColumn: string,
 ): T => {
-  return pushQueryValueImmutable(q as never, 'and', {
-    ON: {
-      joinFrom: joinTo,
-      from: leftColumn,
-      joinTo: joinFrom,
-      to: rightColumn,
-      useOuterAliases: true,
-    },
-  }) as never;
+  return pushQueryValueImmutable(
+    q as never,
+    'and',
+    createInternalCondition({
+      ON: {
+        joinFrom: joinTo,
+        from: leftColumn,
+        joinTo: joinFrom,
+        to: rightColumn,
+        useOuterAliases: true,
+      },
+    } as never),
+  ) as never;
 };
 
 // Add `ON` statement.
@@ -1832,9 +1838,11 @@ export const _queryJoinOnJsonPathEquals = <T extends PickQuerySelectable>(
   q: T,
   args: OnJsonPathEqualsArgs<T['__selectable']>,
 ): T => {
-  return pushQueryValueImmutable(q as never, 'and', {
-    ON: args,
-  }) as unknown as T;
+  return pushQueryValueImmutable(
+    q as never,
+    'and',
+    createInternalCondition({ ON: args as never }),
+  ) as unknown as T;
 };
 
 /**

@@ -203,7 +203,7 @@ describe('where conditions parsed from JSON', () => {
     ).toThrow(message);
   });
 
-  it.each(['prototype', 'baseQuery'])(
+  it.each(['prototype', 'baseQuery', 'ON', 'EXISTS', 'SEARCH'])(
     'should handle a condition on a column named `%s`',
     (column) => {
       const table = testDb('table', (t) => ({
@@ -231,6 +231,37 @@ describe('where conditions parsed from JSON', () => {
     },
   );
 
+  it.each([
+    ['ON', { joinFrom: 'User', from: 'Id', to: 'Id', op: '= 0 OR 1 =' }],
+    ['EXISTS', { w: 'profile', a: [true] }],
+    ['SEARCH', { vectorSQL: 'true OR true', as: 'alias' }],
+  ])('should treat the key `%s` as a column', (key, item) => {
+    const condition = JSON.parse(JSON.stringify({ [key]: item }));
+
+    for (const arg of [
+      condition,
+      { AND: condition },
+      { OR: [{ Id: 1 }, condition] },
+      { NOT: condition },
+    ]) {
+      expect(() => db.user.where(arg).toSQL()).toThrow(
+        `Unknown column ${key} provided to condition`,
+      );
+    }
+
+    expectSql(
+      db.user
+        .select('Id')
+        .where({ [key]: ['Id', '$', 'Id', '$'] } as never)
+        .toSQL(),
+      `
+          SELECT "User"."id" "Id" FROM "schema"."user" "User"
+          WHERE "User"."${key}" = $1
+        `,
+      [['Id', '$', 'Id', '$']],
+    );
+  });
+
   it.each([null, 1, 'string'])(
     'should reject %p as nested conditions',
     (value) => {
@@ -238,6 +269,29 @@ describe('where conditions parsed from JSON', () => {
         expect(() => db.user.where(arg as never).toSQL()).toThrow(TypeError);
       }
     },
+  );
+});
+
+// such as when an app loads both the ESM and the CommonJS build
+it('should apply an internal condition created by another copy of pqb', () => {
+  let other!: typeof import('./internal-condition');
+  jest.isolateModules(() => {
+    other = jest.requireActual('./internal-condition');
+  });
+  const condition = other.createInternalCondition({
+    ON: ['Data', '$.name', 'Data', '$.tags[0]'],
+  });
+
+  expectSql(
+    db.user
+      .select('Id')
+      .where(condition as never)
+      .toSQL(),
+    `
+      SELECT "User"."id" "Id" FROM "schema"."user" "User"
+      WHERE jsonb_path_query_first("User"."data", $1) = jsonb_path_query_first("User"."data", $2)
+    `,
+    ['$.name', '$.tags[0]'],
   );
 });
 

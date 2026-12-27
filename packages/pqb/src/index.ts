@@ -350,6 +350,7 @@ export {
   markRelationConditions,
   isRelationCondition,
 } from './query/basic-features/where/relation-conditions';
+export { createInternalCondition } from './query/basic-features/where/internal-condition';
 export {
   type FromArg,
   type FromResult,

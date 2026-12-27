@@ -43,6 +43,7 @@ import { OrchidOrmInternalError } from '../../errors';
 import { SQLQueryArgs } from '../../db-sql-query';
 import { getClonedQueryData, pushQueryValueImmutable } from '../../query-data';
 import { emptyInCondition, emptyNotInCondition } from './empty-in';
+import { createInternalCondition } from './internal-condition';
 
 /*
 Argument of `where`:
@@ -523,11 +524,7 @@ const existsArgs = (
     true,
   );
 
-  return [
-    {
-      EXISTS: joinArgs,
-    },
-  ] as never;
+  return [createInternalCondition({ EXISTS: joinArgs })] as never;
 };
 
 /**

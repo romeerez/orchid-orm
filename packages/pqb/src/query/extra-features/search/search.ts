@@ -26,6 +26,7 @@ import {
 import { ToSQLCtx } from '../../sql/to-sql';
 import { pushQueryValueImmutable, QueryData } from '../../query-data';
 import { Order } from '../../basic-features/order/order';
+import { createInternalCondition } from '../../basic-features/where/internal-condition';
 
 // `headline` first argument is a name of the search.
 type HeadlineSearchArg<T extends PickQueryTsQuery> = Exclude<
@@ -439,6 +440,10 @@ export class SearchMethods {
       pushQueryValueImmutable(q, 'order', arg.as);
     }
 
-    return pushQueryValueImmutable(q, 'and', { SEARCH: arg }) as never;
+    return pushQueryValueImmutable(
+      q,
+      'and',
+      createInternalCondition({ SEARCH: arg as never }),
+    ) as never;
   }
 }

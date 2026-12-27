@@ -1,5 +1,6 @@
 import {
   cloneQueryBaseUnscoped,
+  createInternalCondition,
   DynamicRawSQL,
   getQueryAs,
   getShapeFromSelect,
@@ -76,12 +77,15 @@ export const joinQueryChainHOF =
     }
 
     if (useWhereExist) {
-      return jq.where({
-        EXISTS: {
-          q: markJoinRelationConditions(reverseJoin)(query, jq),
-          outerAs: getQueryAs(jq),
-        },
-      });
+      return jq.where(
+        createInternalCondition({
+          EXISTS: {
+            q: markJoinRelationConditions(reverseJoin)(query, jq),
+            s: false,
+            outerAs: getQueryAs(jq),
+          },
+        }) as never,
+      );
     }
 
     const result = jq.join(
