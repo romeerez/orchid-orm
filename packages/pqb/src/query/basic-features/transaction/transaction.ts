@@ -74,11 +74,12 @@ export type AfterCommitErrorResult =
   | AfterCommitErrorRejectedResult;
 
 /**
- * `AfterCommitError` is thrown when one of after commit hooks throws.
+ * `AfterCommitError` is created when after-commit hooks fail.
+ * It is passed to [catchAfterCommitError](#catchaftercommiterror), or causes `unhandledRejection` if nothing catches it.
  *
  * ```ts
  * interface AfterCommitError extends OrchidOrmError {
- *   // the result of transaction functions
+ *   // the result of the transaction, or an array of records for a single query
  *   result: unknown;
  *
  *   // Promise.allSettled result + optional function names
@@ -414,6 +415,9 @@ export class QueryTransaction {
    * })
    * ```
    *
+   * If the callback throws, it causes `unhandledRejection` with [AfterCommitError](/guide/hooks#aftercommiterror),
+   * unless a query of the transaction handles it with [catchAfterCommitError](/guide/hooks#catchaftercommiterror).
+   *
    * If used outside the transaction, the hook will be executed almost immediately, on the next microtask:
    *
    * ```ts
@@ -422,8 +426,7 @@ export class QueryTransaction {
    * })
    * ```
    *
-   * If the callback has no `try/catch` and throws an error,
-   * this will cause `uncaughtException` if the callback is sync and `unhandledRejection` if it is async.
+   * In this case, the error of the callback is not wrapped: it causes `uncaughtException` if the callback throws synchronously and `unhandledRejection` if its promise rejects.
    *
    * While a test transaction is open, a hook added outside of a transaction causes `unhandledRejection` when its returned promise rejects, even when that promise is handled elsewhere.
    */

@@ -506,18 +506,17 @@ export abstract class QueryHooks {
   /**
    * Add `catchAfterCommitError` to the query to catch possible errors that are coming from after commit hooks.
    *
-   * When it is used, the transaction will return its result disregarding of a failed hook.
+   * The query and its transaction return their results even if a hook fails.
+   * Without `catchAfterCommitError`, a failed hook causes `unhandledRejection` with [AfterCommitError](#aftercommiterror).
    *
-   * Without `catchAfterCommitError`, the transaction function throws and won't return result.
-   * Result is still accessible from the error object [AfterCommitError](#AfterCommitError).
+   * In a transaction, it catches errors of all after-commit hooks of the transaction, but only if a hook of its own query runs.
    *
    * ```ts
-   * const result = await db
-   *   .$transaction(async () => {
-   *     return db.table.create(data);
-   *   })
+   * const result = await db.table
+   *   // the table has after-commit hooks
+   *   .create(data)
    *   .catchAfterCommitError((err) => {
-   *     // err is instance of AfterCommitError (see below)
+   *     // err is an instance of AfterCommitError (see below)
    *   })
    *   // can be added multiple times, all catchers will be executed
    *   .catchAfterCommitError((err) => {});

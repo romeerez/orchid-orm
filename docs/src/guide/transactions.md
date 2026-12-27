@@ -262,6 +262,9 @@ await db.$transaction(async () => {
 });
 ```
 
+If the callback throws, it causes `unhandledRejection` with [AfterCommitError](/guide/hooks#aftercommiterror),
+unless a query of the transaction handles it with [catchAfterCommitError](/guide/hooks#catchaftercommiterror).
+
 If used outside the transaction, the hook will be executed almost immediately, on the next microtask:
 
 ```ts
@@ -271,8 +274,7 @@ db.$afterCommit(async () => {
 });
 ```
 
-If the callback has no `try/catch` and throws an error,
-this will cause `uncaughtException` if the callback is sync and `unhandledRejection` if it is async.
+In this case, the error of the callback is not wrapped: it causes `uncaughtException` if the callback throws synchronously and `unhandledRejection` if its promise rejects.
 
 ## recoverable query
 

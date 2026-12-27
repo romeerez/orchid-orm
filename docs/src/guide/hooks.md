@@ -239,10 +239,9 @@ If no records were updated or deleted, the `afterUpdateCommit` and `afterDeleteC
 A rollback of a test transaction waits for running hooks, see [after-commit hooks in tests](/guide/transactions#after-commit-hooks-in-tests).
 
 If you'd like to handle `afterCommit` function errors, use try/catch inside the hooks,
-or consider [catchAfterCommitError](#catchAfterCommitError) that will catch an error for any of the `afterCommit` hooks attached to the current query.
+or consider [catchAfterCommitError](#catchaftercommiterror) that will catch an error for any of the `afterCommit` hooks attached to the current query.
 
-If the hook throws and the error isn't handled,
-this will cause `uncaughtException` if the callback is sync and `unhandledRejection` if it is async.
+An unhandled error of a hook, sync or async, causes `unhandledRejection` with [AfterCommitError](#aftercommiterror).
 
 `afterCommit` hooks execution is detached from the main query flow, and it cannot cause queries or transactions to fail.
 
@@ -334,18 +333,17 @@ await db.table
 
 Add `catchAfterCommitError` to the query to catch possible errors that are coming from after commit hooks.
 
-When it is used, the transaction will return its result disregarding of a failed hook.
+The query and its transaction return their results even if a hook fails.
+Without `catchAfterCommitError`, a failed hook causes `unhandledRejection` with [AfterCommitError](#aftercommiterror).
 
-Without `catchAfterCommitError`, the transaction function throws and won't return result.
-Result is still accessible from the error object [AfterCommitError](#AfterCommitError).
+In a transaction, it catches errors of all after-commit hooks of the transaction, but only if a hook of its own query runs.
 
 ```ts
-const result = await db
-  .$transaction(async () => {
-    return db.table.create(data);
-  })
+const result = await db.table
+  // the table has after-commit hooks
+  .create(data)
   .catchAfterCommitError((err) => {
-    // err is instance of AfterCommitError (see below)
+    // err is an instance of AfterCommitError (see below)
   })
   // can be added multiple times, all catchers will be executed
   .catchAfterCommitError((err) => {});
@@ -358,11 +356,12 @@ result.id;
 
 [//]: # 'has JSDoc'
 
-`AfterCommitError` is thrown when one of after commit hooks throws.
+`AfterCommitError` is created when after-commit hooks fail.
+It is passed to [catchAfterCommitError](#catchaftercommiterror), or causes `unhandledRejection` if nothing catches it.
 
 ```ts
 interface AfterCommitError extends OrchidOrmError {
-  // the result of transaction functions
+  // the result of the transaction, or an array of records for a single query
   result: unknown;
 
   // Promise.allSettled result + optional function names
