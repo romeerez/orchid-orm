@@ -127,56 +127,31 @@ export const nestedInsert = ({ query, primaryKeys, foreignKeys }: State) => {
     }
 
     let connectedI = 0;
-    items.length = 0;
-    for (const item of data) {
-      if (item[1].connectOrCreate) {
-        const length = item[1].connectOrCreate.length;
-        connectedI += length;
-        for (let i = length; i > 0; i--) {
-          if (!connected[connectedI - i]) {
-            items.push(item);
-            break;
+    const records: RecordUnknown[] = [];
+    for (const [selfData, { create, connectOrCreate }] of data) {
+      if (!create && !connectOrCreate) continue;
+
+      const obj: RecordUnknown = {};
+      for (let i = 0; i < len; i++) {
+        obj[foreignKeys[i]] = selfData[primaryKeys[i]];
+      }
+
+      if (create) {
+        for (const item of create) {
+          records.push({ ...item, ...obj });
+        }
+      }
+
+      if (connectOrCreate) {
+        for (const item of connectOrCreate) {
+          if (!connected[connectedI++]) {
+            records.push({ ...item.create, ...obj });
           }
         }
-      } else if (item[1].create) {
-        items.push(item);
       }
     }
 
-    connectedI = 0;
-    if (items.length) {
-      const records: RecordUnknown[] = [];
-
-      for (const [selfData, { create, connectOrCreate }] of items as [
-        RecordUnknown,
-        NestedInsertManyItems,
-      ][]) {
-        const obj: RecordUnknown = {};
-        for (let i = 0; i < len; i++) {
-          obj[foreignKeys[i]] = selfData[primaryKeys[i]];
-        }
-
-        if (create) {
-          for (const item of create) {
-            records.push({
-              ...item,
-              ...obj,
-            });
-          }
-        }
-
-        if (connectOrCreate) {
-          for (const item of connectOrCreate) {
-            if (!connected[connectedI++]) {
-              records.push({
-                ...item.create,
-                ...obj,
-              });
-            }
-          }
-        }
-      }
-
+    if (records.length) {
       await _queryCreateMany(t, records);
     }
 
