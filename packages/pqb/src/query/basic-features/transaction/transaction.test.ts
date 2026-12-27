@@ -108,6 +108,7 @@ describe('transaction', () => {
 
     const hook = jest.fn();
     const queryHook = jest.fn();
+    const rolledBackHook = jest.fn();
     const insertWithHooks = async () => {
       localDb.afterCommit(hook);
       await table.insert({ id: 1 }).afterCreateCommit([], queryHook);
@@ -301,6 +302,7 @@ describe('transaction', () => {
         () =>
           localDb
             .transaction(async () => {
+              localDb.afterCommit(rolledBackHook);
               await failQuery().catch(noop);
             })
             .catch(noop),
@@ -329,6 +331,7 @@ describe('transaction', () => {
       expect(result).toBe('ok');
       expect(await getCommittedIds()).toEqual([1, 2]);
       await expectHooksCalled(1);
+      expect(rolledBackHook).not.toHaveBeenCalled();
     });
   });
 
@@ -793,6 +796,84 @@ describe('transaction', () => {
       expect(hookAwaited).toBe(false);
     });
 
+    it('should run hooks of tables only for records that were not rolled back with a nested transaction (#1208)', async () => {
+      const hook = jest.fn();
+      const insert = (Name: string) =>
+        db.user
+          .insert({ ...UserData, Name })
+          .afterCreateCommit(['Name'], (users) => {
+            hook(users.map((user) => user.Name));
+          });
+
+      await db.$transaction(async () => {
+        await insert('kept');
+        await db
+          .$transaction(async () => {
+            await insert('rolled back');
+            throw new Error('error');
+          })
+          .catch(noop);
+      });
+
+      expect(hook.mock.calls).toEqual([[['kept']]]);
+    });
+
+    it('should run hooks of a query that runs after its nested transaction was rolled back', async () => {
+      const hook = jest.fn();
+
+      await db.$transaction(async () => {
+        const release = Promise.withResolvers<void>();
+        let late: Promise<unknown> | undefined;
+        await db
+          .$transaction(async () => {
+            late = release.promise.then(async () => {
+              await db.user.insert(UserData).afterCreateCommit([], hook);
+            });
+            throw new Error('error');
+          })
+          .catch(noop);
+
+        release.resolve();
+        await late;
+        expect(hook).not.toHaveBeenCalled();
+      });
+
+      expect(hook).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not run hooks of a query that was rolled back while its after hook was running', async () => {
+      const hook = jest.fn();
+      let inserted = false;
+
+      await db.$transaction(async () => {
+        const saved = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        let late: Promise<unknown> | undefined;
+        await db
+          .$transaction(async () => {
+            late = db.user
+              .insert(UserData)
+              .afterCreate([], async () => {
+                saved.resolve();
+                await release.promise;
+              })
+              .afterCreateCommit([], hook)
+              .then(() => {
+                inserted = true;
+              });
+            await saved.promise;
+            throw new Error('error');
+          })
+          .catch(noop);
+
+        release.resolve();
+        await late;
+      });
+
+      expect(inserted).toBe(true);
+      expect(hook).not.toHaveBeenCalled();
+    });
+
     it('should catch afterCommit errors with catchAfterCommitError, should call all catches even if any of them fails', async () => {
       const catcher1 = jest.fn(() => {
         throw new Error('catcher error');
@@ -891,6 +972,142 @@ describe('transaction', () => {
 
       expect(hook1).not.toHaveBeenCalled();
       expect(hook2).not.toHaveBeenCalled();
+    });
+
+    it('should run only the hooks that were not rolled back with a nested transaction (#1208)', async () => {
+      const calls: string[] = [];
+      const add = (name: string) => db.$afterCommit(() => calls.push(name));
+
+      await db.$transaction(async () => {
+        add('before');
+
+        await db
+          .$transaction(async () => {
+            add('failed');
+            await db.$transaction(async () => add('nested in failed'));
+            throw new Error('error');
+          })
+          .catch(noop);
+
+        await db.$transaction(async () => {
+          add('succeeded');
+          await db
+            .$transaction(async () => {
+              add('failed in succeeded');
+              throw new Error('error');
+            })
+            .catch(noop);
+        });
+
+        add('after');
+      });
+
+      expect(calls).toEqual(['before', 'succeeded', 'after']);
+    });
+
+    it('should run a hook that the parent adds while a nested transaction that fails is open', async () => {
+      const parentHook = jest.fn();
+      const nestedHook = jest.fn();
+
+      await db.$transaction(async () => {
+        const opened = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const nested = db.$transaction(async () => {
+          db.$afterCommit(nestedHook);
+          opened.resolve();
+          await release.promise;
+          throw new Error('error');
+        });
+
+        await opened.promise;
+        db.$afterCommit(parentHook);
+        release.resolve();
+        await nested.catch(noop);
+      });
+
+      expect(parentHook).toHaveBeenCalledTimes(1);
+      expect(nestedHook).not.toHaveBeenCalled();
+    });
+
+    it('should run hooks of a parent and a nested transaction in the order they were added', async () => {
+      const calls: string[] = [];
+      const add = (name: string) => db.$afterCommit(() => calls.push(name));
+
+      await db.$transaction(async () => {
+        const opened = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const nested = db.$transaction(async () => {
+          add('nested 1');
+          opened.resolve();
+          await release.promise;
+          add('nested 2');
+        });
+
+        await opened.promise;
+        add('parent');
+        release.resolve();
+        await nested;
+      });
+
+      expect(calls).toEqual(['nested 1', 'parent', 'nested 2']);
+    });
+
+    it('should run a hook added after its nested transactions have succeeded', async () => {
+      const hook = jest.fn();
+
+      await db.$transaction(async () => {
+        const release = Promise.withResolvers<void>();
+        let late: Promise<void> | undefined;
+        await db.$transaction(async () => {
+          await db.$transaction(async () => {
+            late = release.promise.then(() => db.$afterCommit(hook));
+          });
+        });
+
+        release.resolve();
+        await late;
+      });
+
+      expect(hook).toHaveBeenCalledTimes(1);
+    });
+
+    it('should run hooks added after their nested transaction has failed', async () => {
+      const hook = jest.fn();
+      const nestedHook = jest.fn();
+
+      await db.$transaction(async () => {
+        const release = Promise.withResolvers<void>();
+        let late: Promise<void> | undefined;
+        await db
+          .$transaction(async () => {
+            late = release.promise.then(async () => {
+              db.$afterCommit(hook);
+              await db.$transaction(async () => db.$afterCommit(nestedHook));
+            });
+            throw new Error('error');
+          })
+          .catch(noop);
+
+        release.resolve();
+        await late;
+        expect(hook).not.toHaveBeenCalled();
+        expect(nestedHook).not.toHaveBeenCalled();
+      });
+
+      expect(hook).toHaveBeenCalledTimes(1);
+      expect(nestedHook).toHaveBeenCalledTimes(1);
+    });
+
+    it('should run a hook added inside withOptions (#1006)', async () => {
+      const hook = jest.fn();
+
+      await db.$transaction(() =>
+        db.$withOptions({ log: false }, async () => {
+          db.$afterCommit(hook);
+        }),
+      );
+
+      expect(hook).toHaveBeenCalledTimes(1);
     });
 
     it('should run in next microtask when not in transaction', async () => {

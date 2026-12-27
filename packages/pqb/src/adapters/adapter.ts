@@ -36,7 +36,10 @@ import {
   getSetConfigSql,
   getSetRoleSql,
 } from './adapter.utils';
-import { _runAfterCommitHooks } from '../query/basic-features/transaction/transaction';
+import {
+  _runAfterCommitHooks,
+  getAfterCommitScope,
+} from '../query/basic-features/transaction/transaction';
 import { PostgresInterval } from './driver-adapter-shared';
 import { Rollback, startAfterCommitRun } from '../testTransaction';
 
@@ -797,6 +800,7 @@ export class TransactionAdapterClass implements TransactionAdapter {
 
 interface TransactionCtx {
   state?: AsyncState;
+  afterCommitScope?: AfterCommitScope;
   logData: unknown;
 }
 
@@ -817,10 +821,20 @@ const transaction = <T>(
 
   const state = asyncStorage?.getStore();
 
-  const ctx = {
-    state,
-    logData: undefined as unknown,
-  };
+  const ctx: TransactionCtx = { state, logData: undefined };
+
+  if (asyncStorage) {
+    const parent = getAfterCommitScope(asyncStorage);
+    const scope: AfterCommitScope = {
+      parent,
+      hooks: parent?.hooks ?? [],
+    };
+    ctx.afterCommitScope = scope;
+
+    const callback = cb;
+    cb = (adapter) =>
+      asyncStorage.afterCommitScope.run(scope, () => callback(adapter));
+  }
 
   const transactionId =
     state?.transactionId !== undefined ? state.transactionId + 1 : 0;
@@ -891,8 +905,6 @@ const transaction = <T>(
         nestedSqlSession: state.nestedSqlSession,
       };
       options = { ...options, role: undefined, setConfig: undefined };
-      // share after-commit hooks with the nested transaction's copy of the state
-      state.afterCommit ??= [];
     }
   }
 
@@ -905,7 +917,6 @@ const transaction = <T>(
       options,
       fn,
       ctx,
-      transactionId,
     );
   } else {
     return realTransaction(
@@ -996,9 +1007,8 @@ const realTransaction = async <T>(
 
   if (log) log.afterQuery(commitSql, ctx.logData);
 
-  if (ctx.state) {
-    // state was defined in the callback above;
-    runAfterCommit(adapter, ctx.state.afterCommit, result);
+  if (ctx.afterCommitScope) {
+    runAfterCommit(adapter, ctx.afterCommitScope.hooks, result);
   }
 
   return result;
@@ -1023,16 +1033,17 @@ const nestedTransaction = async <T>(
   options: AdapterTransactionOptions | undefined,
   cb: (adapter: TransactionAdapter) => Promise<T>,
   ctx: TransactionCtx,
-  transactionId: number,
 ) => {
-  const state = ctx.state;
+  const { state, afterCommitScope: scope } = ctx;
   const parentRole = state?.transactionRole;
   const parentSetConfig = state?.transactionSetConfig;
 
-  const result = await transactionAdapter.savepoint(
-    generateSavepointName('t'),
-    options?.log,
-    async () => {
+  // Only test transactions are around this one, and they never commit, so its hooks run when it succeeds.
+  const isOutermost =
+    scope && !scope.parent && !!ctx.state?.testTransactionCount;
+
+  const result = await transactionAdapter
+    .savepoint(generateSavepointName('t'), options?.log, async () => {
       const setRoleSql = getSetRoleSql(parentRole, options);
       const setConfigSql = getSetConfigSql(parentSetConfig, options);
       let setup: Promise<unknown> | undefined;
@@ -1069,71 +1080,77 @@ const nestedTransaction = async <T>(
       }
 
       return result;
-    },
-  );
+    })
+    .catch((err) => {
+      if (scope) scope.rolledBack = true;
+      throw err;
+    })
+    .finally(() => {
+      if (scope) scope.ended = true;
+    });
 
-  // transactionId is trx.testTransactionCount when only the test transactions are left,
-  // and it's time to execute after commit hooks, because they won't be executed for test transactions.
-  if (ctx.state && transactionId === ctx.state.testTransactionCount) {
-    const { afterCommit } = ctx.state;
-    ctx.state.afterCommit = undefined;
-    runAfterCommit(adapter, afterCommit, result);
-  }
+  if (isOutermost) runAfterCommit(adapter, scope.hooks, result);
 
   return result;
+};
+
+// Check that neither the transaction of the hook nor the ones around it were rolled back.
+const isNotRolledBack = (item: TransactionAfterCommitHook) => {
+  let scope: AfterCommitScope | undefined = item.scope;
+  for (; scope; scope = scope.parent) {
+    if (scope.rolledBack) return false;
+  }
+  return true;
 };
 
 // `afterCommit` hooks are detached from the main flow, this function won't throw.
 const runAfterCommit = (
   adapter: Adapter,
-  afterCommit: TransactionAfterCommitHook[] | undefined,
+  afterCommit: TransactionAfterCommitHook[],
   result: unknown,
 ) => {
   // to suppress throws of sync afterCommit hooks.
   queueMicrotask(async () => {
-    if (afterCommit) {
+    if (afterCommit.length) {
       const end = startAfterCommitRun(adapter);
       const promises = [];
+      const hooks = afterCommit.filter(isNotRolledBack);
 
       let catchAfterCommitErrors: AfterCommitErrorHandler[] | undefined;
-      for (let i = 0, len = afterCommit.length; i < len; ) {
-        const first = afterCommit[i];
-        if (typeof first === 'function') {
+      for (const item of hooks) {
+        if ('hook' in item) {
+          // not `item.hook()`, which would pass the item to the hook as `this`
+          const { hook } = item;
           try {
-            promises.push(first());
+            promises.push(hook());
           } catch (err) {
             promises.push(Promise.reject(err));
           }
-          i++;
         } else {
-          const q = afterCommit[i + 1] as Query;
+          const { q } = item;
           if (q.q.catchAfterCommitErrors) {
             (catchAfterCommitErrors ??= []).push(...q.q.catchAfterCommitErrors);
           }
 
-          for (const fn of afterCommit[i + 2] as AfterCommitHook[]) {
+          for (const fn of item.hooks) {
             try {
-              promises.push(fn(first as unknown[], q));
+              promises.push(fn(item.result, q));
             } catch (err) {
               promises.push(Promise.reject(err));
             }
           }
-          i += 3;
         }
       }
 
       const getHookNames = () => {
         const hookNames = [];
-        for (let i = 0, len = afterCommit.length; i < len; ) {
-          const first = afterCommit[i];
-          if (typeof first === 'function') {
-            hookNames.push(first.name);
-            i++;
+        for (const item of hooks) {
+          if ('hook' in item) {
+            hookNames.push(item.hook.name);
           } else {
-            for (const fn of afterCommit[i + 2] as AfterCommitHook[]) {
+            for (const fn of item.hooks) {
               hookNames.push(fn.name);
             }
-            i += 3;
           }
         }
         return hookNames;
@@ -1383,13 +1400,31 @@ const createDriverAdapterConfig = (
 };
 
 /**
- * Element of `afterCommit` transaction array. See {@link AsyncState.afterCommit}.
+ * Transaction that after-commit hooks are added to.
  */
-export type TransactionAfterCommitHook =
-  | unknown[]
-  | Query
-  | AfterCommitHook[]
-  | AfterCommitStandaloneHook;
+export interface AfterCommitScope {
+  // the transaction around this one, except test transactions
+  parent?: AfterCommitScope;
+  // hooks of the outermost transaction and of all transactions inside it, in the order they were added
+  hooks: TransactionAfterCommitHook[];
+  // Set when a nested transaction ends.
+  // Code that it started can continue to run, and its new hooks belong to the transaction around it.
+  ended?: boolean;
+  // set when a nested transaction was rolled back, its hooks and those of the transactions inside it don't run
+  rolledBack?: boolean;
+}
+
+/**
+ * After-commit hooks of a query, or a standalone hook, with the transaction that added them.
+ */
+type TransactionAfterCommitHook =
+  | {
+      scope: AfterCommitScope;
+      result: unknown[];
+      q: Query;
+      hooks: AfterCommitHook[];
+    }
+  | { scope: AfterCommitScope; hook: AfterCommitStandaloneHook };
 
 // Function to call after transaction commit.
 export interface AfterCommitHook {

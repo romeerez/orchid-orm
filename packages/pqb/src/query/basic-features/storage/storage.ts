@@ -2,8 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { logParamToLogObject, QueryLogObject } from '../log/log';
 import {
   AdapterTransactionOptions,
+  AfterCommitScope,
   TransactionAdapter,
-  TransactionAfterCommitHook,
 } from '../../../adapters/adapter';
 import {
   sqlSessionContextMergeStorageState,
@@ -24,9 +24,6 @@ export interface AsyncState extends SqlSessionScope {
   // Number of transaction nesting.
   // Top transaction has id = 0, transaction inside of transaction will have id = 1, and so on.
   transactionId?: number;
-  // Array of data and functions to call after commit.
-  // 1st element is a query result, 2nd element is a query object, 3rd element is array of functions to call with the query result and object.
-  afterCommit?: TransactionAfterCommitHook[];
   // To log all the queries after inside the storage scope
   log?: QueryLogObject;
   // number of test transaction wrapping the current one
@@ -50,6 +47,12 @@ export class AsyncStateStorage {
    * State of the innermost test transaction, for code running outside of `run` callbacks.
    */
   fallback?: AsyncState;
+
+  /**
+   * The transaction whose callback is running, to add after-commit hooks to it.
+   * It is not a part of the state, because a nested transaction shares the state of its parent, and `withOptions` copies it.
+   */
+  readonly afterCommitScope = new AsyncLocalStorage<AfterCommitScope>();
 
   private storage = new AsyncLocalStorage<AsyncState>();
 
