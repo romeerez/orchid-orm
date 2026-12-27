@@ -1050,15 +1050,16 @@ const nestedTransaction = async <T>(
       let result;
       try {
         result = await cb(new TransactionAdapterClass(adapter, client));
-        // config is reverted by rollback to savepoint, role is not reverted and it is undone manually in the finally section
       } finally {
         // its error is the cause of errors of the callback
         if (setup) await setup;
+      }
 
-        const resetRoleSql = getResetRoleSql(parentRole, options);
-        if (resetRoleSql) {
-          await driverAdapter.queryClient(client, resetRoleSql);
-        }
+      // `RELEASE SAVEPOINT` keeps the role, so restore it here.
+      // After a failed query, restoring it would fail too, and `ROLLBACK TO SAVEPOINT` does it.
+      const resetRoleSql = getResetRoleSql(parentRole, options);
+      if (resetRoleSql) {
+        await driverAdapter.queryClient(client, resetRoleSql);
       }
 
       const resetSetConfigSql = getResetSetConfigSql(parentSetConfig, options);

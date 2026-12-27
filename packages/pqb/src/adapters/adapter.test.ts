@@ -769,6 +769,32 @@ describe('adapter runtime abstractions', () => {
             ).rejects.toThrow('role "missing-role" does not exist');
           });
 
+          it('preserves the query error in a nested transaction with a role and lets the parent continue', async () => {
+            const currentRole = adapter.getUser();
+
+            await adapter.transaction(undefined, undefined, async (trx) => {
+              const { error, role } = await trx.transaction(
+                undefined,
+                undefined,
+                async () => {
+                  const error = await trx
+                    .transaction(undefined, { role: 'app-user' }, () =>
+                      trx.query('SELECT 1/0'),
+                    )
+                    .catch((err) => err);
+
+                  const { rows } = await trx.query<{ role: string }>(
+                    'SELECT current_user AS role',
+                  );
+                  return { error, role: rows[0].role };
+                },
+              );
+
+              expect(getDriverErrorCode(error)).toBe('22012');
+              expect(role).toBe(currentRole);
+            });
+          });
+
           it('applies role and setConfig of a nested transaction after a previous one threw synchronously', async () => {
             const currentRole = adapter.getUser();
             const options = {
