@@ -21,6 +21,18 @@ export class TransactionEndedError extends OrchidOrmError {
 }
 
 /**
+ * Thrown when a transaction was rolled back although its callback has succeeded, and the error that caused it is not known.
+ * Usually, a query of the transaction has failed, and the callback handled its error or did not await the query.
+ */
+export class TransactionRolledBackError extends OrchidOrmError {
+  constructor() {
+    super(
+      'The transaction was rolled back instead of committed because one of its queries failed. To handle a failed query and continue the transaction, call `catch` or `recoverable` on a table query, or run the query in a nested transaction.',
+    );
+  }
+}
+
+/**
  * When we search for a single record, and it is not found, it can either throw an error, or return `undefined`.
  *
  * Unlike other database libraries, `Orchid ORM` decided to throw errors by default when using methods `take`, `find`, `findBy`, `get` and the record is not found.

@@ -1,3 +1,12 @@
+import { TransactionRolledBackError } from 'pqb/internal';
+
+/**
+ * Throws when PostgreSQL answered `COMMIT` with `ROLLBACK`, which is not an error for drivers.
+ */
+export const checkCommitTag = (tag: string | undefined): void => {
+  if (tag === 'ROLLBACK') throw new TransactionRolledBackError();
+};
+
 export interface PostgresInterval {
   years: number;
   months: number;

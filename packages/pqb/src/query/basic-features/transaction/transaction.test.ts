@@ -12,9 +12,11 @@ import {
 } from 'test-utils';
 import { AfterCommitError } from './transaction';
 import { noop } from '../../../utils';
+import { TransactionRolledBackError } from '../../errors';
 import { createDbWithAdapter } from '../../db';
 import {
   AdapterClass,
+  getDriverErrorCode,
   HackySavepointState,
   TransactionAdapter,
   TransactionAdapterClass,
@@ -86,6 +88,248 @@ describe('transaction', () => {
 
     expect(transactionSpy).toHaveBeenCalledTimes(1);
     expect(querySpy.mock.calls).toEqual([]);
+  });
+
+  describe('commit outcome', () => {
+    const localDb = createTestDb({ ...testDbOptions, log: false });
+    const table = localDb('transaction_commit_outcome', (t) => ({
+      id: t.integer().primaryKey(),
+      deferred: t.integer().nullable(),
+    }));
+    // another connection sees only what was committed
+    const observer = testAdapter.clone();
+    const getCommittedIds = async () => {
+      const { rows } = await observer.arrays<[number]>(
+        'SELECT id FROM transaction_commit_outcome ORDER BY id',
+      );
+      return rows.map((row) => row[0]);
+    };
+    const failQuery = () => localDb.query`SELECT 1/0`;
+
+    const hook = jest.fn();
+    const queryHook = jest.fn();
+    const insertWithHooks = async () => {
+      localDb.afterCommit(hook);
+      await table.insert({ id: 1 }).afterCreateCommit([], queryHook);
+    };
+    const expectHooksCalled = async (times: number) => {
+      await new Promise(setImmediate);
+      expect(hook).toHaveBeenCalledTimes(times);
+      expect(queryHook).toHaveBeenCalledTimes(times);
+    };
+
+    beforeAll(() =>
+      observer.query(`
+        CREATE TABLE transaction_commit_outcome (
+          id integer PRIMARY KEY,
+          deferred integer UNIQUE DEFERRABLE INITIALLY DEFERRED
+        )
+      `),
+    );
+    afterEach(() => observer.query('TRUNCATE transaction_commit_outcome'));
+    afterAll(async () => {
+      await localDb.close();
+      await observer.query('DROP TABLE transaction_commit_outcome');
+      await observer.close();
+    });
+
+    it('should reject with the original error when COMMIT fails', async () => {
+      const callbackEnd = jest.fn();
+
+      const error = await localDb
+        .transaction(async () => {
+          await insertWithHooks();
+          await table.insertMany([
+            { id: 2, deferred: 1 },
+            { id: 3, deferred: 1 },
+          ]);
+          callbackEnd();
+        })
+        .catch((err) => err);
+
+      expect(callbackEnd).toHaveBeenCalled();
+      expect(getDriverErrorCode(error)).toBe('23505');
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it('should reject with the original error when COMMIT fails after a handled failure', async () => {
+      const error = await localDb
+        .transaction(async () => {
+          await insertWithHooks();
+          await localDb.transaction(async () => failQuery()).catch(noop);
+          await table.insertMany([
+            { id: 2, deferred: 1 },
+            { id: 3, deferred: 1 },
+          ]);
+        })
+        .catch((err) => err);
+
+      expect(getDriverErrorCode(error)).toBe('23505');
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it('should reject when COMMIT fails while another transaction waits for the connection', async () => {
+      const db = createTestDb({ ...testDbOptions, log: false, max: 1 });
+
+      const [result1, result2] = await Promise.allSettled([
+        db.transaction(async () => {
+          await db.transaction(async () => db.query`SELECT 1/0`).catch(noop);
+          await db.query`INSERT INTO transaction_commit_outcome VALUES (1, 1), (2, 1)`;
+        }),
+        db.transaction(async () => {
+          await db.query`INSERT INTO transaction_commit_outcome VALUES (3, 3)`;
+          await db.query`INSERT INTO transaction_commit_outcome VALUES (4, 4)`;
+        }),
+      ]);
+      await db.close();
+
+      expect(
+        getDriverErrorCode((result1 as PromiseRejectedResult).reason),
+      ).toBe('23505');
+      expect(result2.status).toBe('fulfilled');
+      expect(await getCommittedIds()).toEqual([3, 4]);
+    });
+
+    it('should reject when the callback has handled the error of a failed query', async () => {
+      const callbackEnd = jest.fn();
+
+      const error = await localDb
+        .transaction(async () => {
+          await insertWithHooks();
+          await failQuery().catch(noop);
+          callbackEnd();
+        })
+        .catch((err) => err);
+
+      expect(callbackEnd).toHaveBeenCalled();
+      // postgres.js remembers the error of the query, other drivers only learn that PostgreSQL has rolled back
+      if (testAdapter.driverAdapter.manualPool) {
+        expect(error).toBeInstanceOf(TransactionRolledBackError);
+      } else {
+        expect(getDriverErrorCode(error)).toBe('22012');
+      }
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it('should reject when a query that the callback did not await fails', async () => {
+      await expect(
+        localDb.transaction(async () => {
+          await insertWithHooks();
+          // fails after the callback resolves
+          localDb.query`SELECT 1 / (pg_sleep(0.05) IS NULL)::int`.catch(noop);
+        }),
+        // the error of the query or `TransactionRolledBackError`, depending on the driver
+      ).rejects.toThrow();
+
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it('should resolve only if committed when the callback did not await a query in a savepoint', async () => {
+      const state: HackySavepointState = { name: 'savepoint' };
+      let query: Promise<unknown> | undefined;
+
+      const resolved = await localDb
+        .transaction(async () => {
+          await insertWithHooks();
+          const adapter = localDb.$getAdapter() as TransactionAdapter;
+          // whether the query is sent before `COMMIT` depends on the driver
+          query = adapter.hackySavepoint(state, 'SELECT 1/0').catch(noop);
+        })
+        .then(
+          () => true,
+          () => false,
+        );
+      await query;
+
+      expect(await getCommittedIds()).toEqual(resolved ? [1] : []);
+      await expectHooksCalled(resolved ? 1 : 0);
+    });
+
+    it('should reject when a rollback to a savepoint fails', async () => {
+      await expect(
+        localDb.transaction(async () => {
+          await insertWithHooks();
+
+          const adapter = localDb.$getAdapter() as TransactionAdapter;
+          const savepoint1: HackySavepointState = { name: 'savepoint1' };
+          const savepoint2: HackySavepointState = { name: 'savepoint2' };
+          await adapter.hackySavepoint(savepoint1, 'SELECT 1');
+          await adapter.hackySavepoint(savepoint2, 'SELECT 1');
+          // it removes `savepoint2`, which is nested in `savepoint1`
+          await savepoint1.activeSavepoint!.rollback(new Error('error1'));
+          await savepoint2.activeSavepoint!.rollback(new Error('error2'));
+        }),
+      ).rejects.toBeInstanceOf(TransactionRolledBackError);
+
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it('should reject with the error of the callback after a failed query', async () => {
+      const error = new Error('callback');
+
+      await expect(
+        localDb.transaction(async () => {
+          await insertWithHooks();
+          await failQuery().catch(noop);
+          throw error;
+        }),
+      ).rejects.toBe(error);
+
+      expect(await getCommittedIds()).toEqual([]);
+      await expectHooksCalled(0);
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'a nested transaction',
+        () => localDb.transaction(async () => failQuery()).catch(noop),
+      ],
+      [
+        'a nested transaction with a role',
+        () =>
+          localDb
+            .transaction({ role: 'app-user' }, async () => failQuery())
+            .catch(noop),
+      ],
+      [
+        'a nested transaction that handled the error of its query',
+        () =>
+          localDb
+            .transaction(async () => {
+              await failQuery().catch(noop);
+            })
+            .catch(noop),
+      ],
+      ['a query with catch', async () => table.insert({ id: 1 }).catch(noop)],
+      [
+        'a query with catchUniqueError',
+        async () => table.insert({ id: 1 }).catchUniqueError(noop),
+      ],
+      [
+        'a recoverable query',
+        async () => {
+          try {
+            await table.insert({ id: 1 }).recoverable();
+          } catch {}
+        },
+      ],
+    ])('should commit after a handled failure of %s', async (_, fail) => {
+      const result = await localDb.transaction(async () => {
+        await insertWithHooks();
+        await fail();
+        await table.insert({ id: 2 });
+        return 'ok';
+      });
+
+      expect(result).toBe('ok');
+      expect(await getCommittedIds()).toEqual([1, 2]);
+      await expectHooksCalled(1);
+    });
   });
 
   it('should reject queries that start after the transaction has ended', async () => {

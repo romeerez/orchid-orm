@@ -20,6 +20,7 @@ import {
 } from 'pqb/internal';
 import { createDbWithAdapter } from 'pqb';
 import { HackySavepointState, SavepointCallback } from './adapter';
+import { checkCommitTag } from './driver-adapter-shared';
 
 const schemaConfig: AdapterSchemaConfigOptions = {
   jsonEncodedByDriver: false,
@@ -208,7 +209,9 @@ export const NodePostgresAdapter: DriverAdapter = {
         await queryClient(client, 'ROLLBACK');
         throw err;
       }
-      await queryClient(client, 'COMMIT');
+
+      const commit = await queryClient(client, 'COMMIT');
+      checkCommitTag((commit as pg.QueryResult).command);
       return result as Result;
     } finally {
       client.release();

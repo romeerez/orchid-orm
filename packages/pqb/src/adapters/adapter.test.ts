@@ -347,14 +347,19 @@ describe('adapter runtime abstractions', () => {
 
           it('rejects a savepoint with the SAVEPOINT error and skips its callback in an aborted transaction', async () => {
             const cb = jest.fn();
+            const rollback = new Error('rollback');
             let error: unknown;
 
-            await adapter.transaction(undefined, undefined, async (trx) => {
-              await trx.query('SELECT 1/0').catch(() => {});
-              error = await trx
-                .savepoint('aborted', undefined, cb)
-                .catch((err) => err);
-            });
+            await expect(
+              adapter.transaction(undefined, undefined, async (trx) => {
+                await trx.query('SELECT 1/0').catch(() => {});
+                error = await trx
+                  .savepoint('aborted', undefined, cb)
+                  .catch((err) => err);
+
+                throw rollback;
+              }),
+            ).rejects.toBe(rollback);
 
             expect(getDriverErrorCode(error as object)).toBe('25P02');
             expect(cb).not.toHaveBeenCalled();
@@ -1157,17 +1162,22 @@ describe('adapter runtime abstractions', () => {
           });
 
           it('rejects with the SAVEPOINT error in an aborted transaction', async () => {
+            const rollback = new Error('rollback');
             let error: unknown;
 
-            await adapter.transaction(undefined, undefined, async (trx) => {
-              await trx.query('SELECT 1/0').catch(() => {});
-              const state: HackySavepointState = { name: 'hacky_aborted' };
-              error = await trx
-                .hackySavepoint(state, 'SELECT 1')
-                .catch((err) => err);
+            await expect(
+              adapter.transaction(undefined, undefined, async (trx) => {
+                await trx.query('SELECT 1/0').catch(() => {});
+                const state: HackySavepointState = { name: 'hacky_aborted' };
+                error = await trx
+                  .hackySavepoint(state, 'SELECT 1')
+                  .catch((err) => err);
 
-              await state.activeSavepoint!.rollback(error);
-            });
+                await state.activeSavepoint!.rollback(error);
+
+                throw rollback;
+              }),
+            ).rejects.toBe(rollback);
 
             expect(getDriverErrorCode(error as object)).toBe('25P02');
           });

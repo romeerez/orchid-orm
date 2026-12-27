@@ -7,6 +7,25 @@ that setting as `''` rather than `NULL`. Assertions that a setting did not leak
 out of a transaction must treat `''` and `NULL` as unset, because the pool may
 run the follow-up query on that connection or on a fresh one.
 
+## Transaction outcome
+
+A transaction must reject whenever PostgreSQL did not commit it, and its
+after-commit hooks must not run.
+
+PostgreSQL answers `COMMIT` of an aborted transaction with the `ROLLBACK`
+command tag and no error, so every driver adapter must check the tag. Checking
+the transaction before `COMMIT` is not enough: a query that the callback did not
+await can still abort it.
+
+Send nothing for a transaction after its `COMMIT`, even if it failed: the
+connection may already run a transaction of other code.
+
+For a query whose failure the transaction must recover from, use the client of a
+savepoint. postgres.js rolls back after a failed query on the client of the
+transaction, even if the callback handles the error.
+
+Check what was committed from another connection.
+
 ## Session context of queries in a transaction
 
 Queries of a transaction share a connection. Set `role` and `setConfig` of
