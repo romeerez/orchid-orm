@@ -1,5 +1,14 @@
 # orchid-orm-schema-to-zod
 
+## 1.2.65
+
+### Patch Changes
+
+- Updated dependencies [d112a43f]
+- Updated dependencies [7818b3e0]
+- Updated dependencies [04c282d3]
+  - pqb@0.73.61
+
 ## 1.2.64
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # orchid-orm
 
+## 1.79.1
+
+### Patch Changes
+
+- d112a43f: Preserve the original query error when `$transaction` with `role` fails inside a test transaction, instead of reporting `current transaction is aborted` (#1037)
+- 7818b3e0: Export `OrchidOrmError`, `AfterCommitError`, `AfterCommitErrorResult`, `TransactionEndedError`, `MoreThanOneRowError`, and `UnhandledTypeError` (#935)
+- 04c282d3: Reject `$transaction` and don't run its after-commit hooks when PostgreSQL did not commit it: when `COMMIT` fails with `postgres-js`, for example, because of a deferred constraint, and with any driver when the callback catches the error of a failed query using `try/catch`. Code that silently lost data this way now receives an error, which can be the new `TransactionRolledBackError` (#931)
+- Updated dependencies [d112a43f]
+- Updated dependencies [7818b3e0]
+- Updated dependencies [04c282d3]
+  - pqb@0.73.61
+  - rake-db@2.37.73
+
 ## 1.79.0
 
 ### Minor Changes
