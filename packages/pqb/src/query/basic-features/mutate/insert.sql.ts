@@ -463,6 +463,13 @@ const applySqlState = (
   }
 };
 
+/**
+ * Rendered SQL of a column value that is set by a hook.
+ */
+class HookSql {
+  constructor(readonly sql: string) {}
+}
+
 const processHookSet = (
   ctx: ToSQLCtx,
   q: ToSQLQuery,
@@ -546,15 +553,9 @@ const processHookSet = (
       if (column in hookSet) {
         newColumns.add(column);
 
-        const fromHook = {
-          fromHook: encodeValue(
-            ctx,
-            ctx.values,
-            QueryClass,
-            hookSet[column],
-            quotedAs,
-          ),
-        };
+        const fromHook = new HookSql(
+          encodeValue(ctx, ctx.values, QueryClass, hookSet[column], quotedAs),
+        );
 
         for (const row of values) {
           row.push(fromHook);
@@ -565,15 +566,11 @@ const processHookSet = (
     if (addHookSetColumns) {
       for (const key of addHookSetColumns) {
         for (const row of values) {
-          row.push({
-            fromHook: encodeValue(
-              ctx,
-              ctx.values,
-              QueryClass,
-              hookSet[key],
-              quotedAs,
+          row.push(
+            new HookSql(
+              encodeValue(ctx, ctx.values, QueryClass, hookSet[key], quotedAs),
             ),
-          });
+          );
         }
       }
 
@@ -591,15 +588,9 @@ const processHookSet = (
   let rows: unknown[][] | undefined;
   columns.forEach((column, i) => {
     if (column in hookSet) {
-      const fromHook = {
-        fromHook: encodeValue(
-          ctx,
-          ctx.values,
-          QueryClass,
-          hookSet[column],
-          quotedAs,
-        ),
-      };
+      const fromHook = new HookSql(
+        encodeValue(ctx, ctx.values, QueryClass, hookSet[column], quotedAs),
+      );
       // Keep the original rows intact for subsequent runs.
       rows ??= values.map((row) => row.slice());
       for (const row of rows) {
@@ -702,8 +693,8 @@ const encodeValue = (
       return value.toSQL(ctx, quotedAs);
     } else if (value instanceof (QueryClass as never)) {
       return `(${moveMutativeQueryToCte(ctx, value as SubQueryForSql)})`;
-    } else if ('fromHook' in value) {
-      return value.fromHook as string;
+    } else if (value instanceof HookSql) {
+      return value.sql;
     }
   }
 

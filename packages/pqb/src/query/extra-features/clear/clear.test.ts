@@ -1,4 +1,4 @@
-import { db, expectSql, line, UserSelectAll } from 'test-utils';
+import { db, expectSql, line, testJsonValue, UserSelectAll } from 'test-utils';
 
 describe('clear', () => {
   it('should remove query statements for select', () => {
@@ -62,6 +62,25 @@ describe('clear', () => {
         .toSQL(),
       expectedSql,
       expectedValues,
+    );
+  });
+
+  it('should keep other values when clearing counters', () => {
+    const value = JSON.parse('{"op":"+","arg":1}');
+
+    expectSql(
+      db.user
+        .find(1)
+        .update({ Data: value, Picture: null })
+        .increment('Age')
+        .clear('counters')
+        .toSQL(),
+      `
+        UPDATE "schema"."user" "User"
+        SET "data" = $1, "picture" = $2, "updated_at" = now()
+        WHERE "User"."id" = $3
+      `,
+      [testJsonValue(value), null, 1],
     );
   });
 });

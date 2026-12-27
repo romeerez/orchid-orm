@@ -10,6 +10,7 @@ import {
   now,
   sql,
   testDb,
+  testJsonValue,
   UserData,
   UserDefaultSelect,
   UserSelectAll,
@@ -603,6 +604,29 @@ describe('create functions', () => {
           VALUES ($1, $2, $3, $4)
         `,
         ['name', 'key', 'password', null],
+      );
+    });
+
+    it('should bind a value parsed from JSON that looks like a value from a hook', () => {
+      const table = testDb('table', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        data: t.json(),
+      }));
+      const value = JSON.parse('{"fromHook":"now()"}');
+      const values = [value, testJsonValue(value)];
+      const sql =
+        'INSERT INTO "schema"."table"("name", "data") VALUES ($1, $2)';
+
+      expectSql(
+        table.insert({ name: value, data: value }).toSQL(),
+        sql,
+        values,
+      );
+      expectSql(
+        table.insertMany([{ name: value, data: value }]).toSQL(),
+        sql,
+        values,
       );
     });
 

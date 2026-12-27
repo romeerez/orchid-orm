@@ -41,6 +41,7 @@ import { SelectItem } from './basic-features/select/select.sql';
 import { QueryDataSources } from './extra-features/search/search.sql';
 import { JoinItem, JoinItemArgs } from './basic-features/join/join.sql';
 import { WhereItem } from './basic-features/where/where.sql';
+import { CounterChange } from './basic-features/mutate/counter-change';
 import { OrderItem } from './basic-features/order/order.sql';
 import { HavingItem } from './basic-features/having/having.sql';
 import { WindowItem } from './basic-features/window/window.sql';
@@ -364,7 +365,7 @@ export interface UpdateManyQueryData {
 }
 
 export interface UpdateQueryDataObject {
-  [K: string]: Expression | { op: string; arg: unknown } | unknown;
+  [K: string]: Expression | CounterChange | unknown;
 }
 
 export interface UpdatedAtDataInjector {

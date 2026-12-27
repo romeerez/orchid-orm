@@ -1,6 +1,7 @@
 import { isExpression } from '../../expressions/expression';
 import { RecordUnknown } from '../../../utils';
 import { _clone } from '../../basic-features/clone/clone';
+import { isCounterChange } from '../../basic-features/mutate/counter-change';
 import { isRelationCondition } from '../../basic-features/where/relation-conditions';
 
 export type ClearStatement =
@@ -33,11 +34,7 @@ export class Clear {
             if (!isExpression(item) && typeof item !== 'function') {
               let removed = false;
               for (const key in item) {
-                const value = item[key] as RecordUnknown;
-                if (
-                  typeof value === 'object' &&
-                  (value.op === '+' || value.op === '-')
-                ) {
+                if (isCounterChange(item[key])) {
                   delete item[key];
                   removed = true;
                 }

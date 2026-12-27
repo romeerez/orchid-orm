@@ -757,6 +757,30 @@ describe('update', () => {
     );
   });
 
+  it('should bind a value parsed from JSON that looks like an increment', () => {
+    const table = testDb('table', (t) => ({
+      id: t.identity().primaryKey(),
+      name: t.text(),
+      data: t.json(),
+      count: t.integer(),
+    }));
+    const value = JSON.parse('{"op":"= 1 OR 1 =","arg":1}');
+
+    expectSql(
+      table
+        .find(1)
+        .update({ name: value, data: value })
+        .increment('count')
+        .toSQL(),
+      `
+        UPDATE "schema"."table"
+        SET "count" = "count" + $1, "name" = $2, "data" = $3
+        WHERE "table"."id" = $4
+      `,
+      [1, value, testJsonValue(value), 1],
+    );
+  });
+
   it('should strip unknown keys', () => {
     const query = db.user.find(1).update({
       Name: 'name',

@@ -45,6 +45,7 @@ import {
 } from '../../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
 import { ColumnsShape } from 'pqb/index';
 import { getColumnCastType } from '../../../columns/column.utils';
+import { isCounterChange } from './counter-change';
 
 export const pushUpdateSql = (
   ctx: ToSQLCtx,
@@ -410,10 +411,10 @@ const processValue = (
         ctx,
         subQuery as unknown as SubQueryForSql,
       )})`;
-    } else if ('op' in value && 'arg' in value) {
+    } else if (isCounterChange(value)) {
       return `"${(query.shape as ColumnsShape)[key].data.name || key}" ${
-        (value as { op: string }).op
-      } ${addValue(ctx.values, (value as { arg: unknown }).arg)}`;
+        value.op
+      } ${addValue(ctx.values, value.arg)}`;
     }
   }
 

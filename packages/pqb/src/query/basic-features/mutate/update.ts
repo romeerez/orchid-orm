@@ -48,6 +48,7 @@ import { _clone } from '../clone/clone';
 import { OrchidOrmInternalError } from '../../errors';
 import { requirePrimaryKeys } from '../../query-columns/primary-keys';
 import { resolveSubQueryCallback } from '../../internal-features/sub-query/sub-query';
+import { CounterChange, createCounterChange } from './counter-change';
 import { pushQueryValueImmutable, QueryData } from '../../query-data';
 import { ToSQLQuery } from '../../sql/to-sql';
 import { RefExpression } from '../../expressions/ref-expression';
@@ -226,7 +227,7 @@ const _queryUpdateMany = <T extends UpdateSelf>(
 // mutates the `queryData` of a query.
 export const _queryChangeCounter = <T extends UpdateSelf>(
   self: T,
-  op: string,
+  op: CounterChange['op'],
   data: ChangeCountArg<T>,
 ) => {
   throwIfReadOnly(self as unknown as Query);
@@ -243,11 +244,11 @@ export const _queryChangeCounter = <T extends UpdateSelf>(
     q.returning = true;
   }
 
-  let map: { [K: string]: { op: string; arg: number } };
+  let map: { [K: string]: CounterChange };
   if (typeof data === 'object') {
     map = {};
     for (const key in data) {
-      map[key] = { op, arg: data[key as never] as number };
+      map[key] = createCounterChange(op, data[key as never]);
 
       const column = self.shape[key];
       if (column) {
@@ -255,7 +256,7 @@ export const _queryChangeCounter = <T extends UpdateSelf>(
       }
     }
   } else {
-    map = { [data as string]: { op, arg: 1 } };
+    map = { [data as string]: createCounterChange(op, 1) };
 
     const column = self.shape[data as string];
     if (column) {
