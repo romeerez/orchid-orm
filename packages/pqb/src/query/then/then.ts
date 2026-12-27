@@ -3,7 +3,7 @@ import { QueryLogObject } from '../basic-features/log/log';
 import {
   _runAfterCommitHooks,
   AsyncTransactionState,
-  isInUserTransaction,
+  getAfterCommitScope,
 } from '../basic-features/transaction/transaction';
 import { startAfterCommitRun } from '../../testTransaction';
 import { processComputedResult } from '../extra-features/computed/computed';
@@ -447,6 +447,12 @@ const then = async (
         ? undefined
         : parentSavepoint || startingSavepoint;
 
+    // Get it before the query: its transaction can end while `after` hooks are running.
+    const afterCommitScope =
+      afterCommitHooks || afterSaveCommitHooks || cteHooks
+        ? getAfterCommitScope(q.internal.asyncStorage)
+        : undefined;
+
     if ('text' in sql) {
       if (query.autoPreparedStatements) {
         sql.prepare = true;
@@ -733,21 +739,23 @@ const then = async (
           ...(afterSaveCommitHooks || emptyArray),
         ];
 
-        if (isInUserTransaction(state)) {
+        if (afterCommitScope) {
           if (afterActionAndSaveCommit) {
-            (state.afterCommit ??= []).push(
-              result as unknown[],
+            afterCommitScope.hooks.push({
+              scope: afterCommitScope,
+              result: result as unknown[],
               q,
-              afterActionAndSaveCommit,
-            );
+              hooks: afterActionAndSaveCommit,
+            });
           }
 
           if (cteAfterCommitHooks) {
-            (state.afterCommit ??= []).push(
-              result as unknown[],
+            afterCommitScope.hooks.push({
+              scope: afterCommitScope,
+              result: result as unknown[],
               q,
-              cteAfterCommitHooks,
-            );
+              hooks: cteAfterCommitHooks,
+            });
           }
         } else {
           // result can be transformed later, reference the current form to use it in hook.

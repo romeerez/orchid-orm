@@ -2,6 +2,7 @@ import { types } from 'node:util';
 import { Query } from '../../query';
 import {
   Adapter,
+  AfterCommitScope,
   AfterCommitStandaloneHook,
   SqlSessionState,
   TransactionAdapter,
@@ -10,7 +11,11 @@ import { emptyObject } from '../../../utils';
 import { OrchidOrmError } from '../../errors';
 import { PickQueryQAndInternal } from '../../pick-query-types';
 import { _clone } from '../clone/clone';
-import { AsyncState, processStorageOptions } from '../storage/storage';
+import {
+  AsyncState,
+  AsyncStateStorage,
+  processStorageOptions,
+} from '../storage/storage';
 import { QuerySchema } from '../schema/schema';
 import { startAfterCommitRun } from '../../../testTransaction';
 
@@ -195,6 +200,17 @@ export const isInUserTransaction = (
   trx?.transactionId !== undefined &&
   // when inside test transactions, compare transaction counts to ensure there is a user transaction.
   (!trx.testTransactionCount || trx.transactionId >= trx.testTransactionCount);
+
+/**
+ * Get the user transaction to add after-commit hooks to, if inside one.
+ */
+export const getAfterCommitScope = (
+  asyncStorage: AsyncStateStorage,
+): AfterCommitScope | undefined => {
+  let scope = asyncStorage.afterCommitScope.getStore();
+  while (scope?.ended) scope = scope.parent;
+  return scope;
+};
 
 export class QueryTransaction {
   /**
@@ -415,6 +431,8 @@ export class QueryTransaction {
    * })
    * ```
    *
+   * The hook doesn't run if its transaction, nested or not, was rolled back.
+   *
    * If the callback throws, it causes `unhandledRejection` with [AfterCommitError](/guide/hooks#aftercommiterror),
    * unless a query of the transaction handles it with [catchAfterCommitError](/guide/hooks#catchaftercommiterror).
    *
@@ -431,9 +449,9 @@ export class QueryTransaction {
    * While a test transaction is open, a hook added outside of a transaction causes `unhandledRejection` when its returned promise rejects, even when that promise is handled elsewhere.
    */
   afterCommit(this: Query, hook: AfterCommitStandaloneHook): void {
-    const trx = this.internal.asyncStorage.getStore();
-    if (isInUserTransaction(trx)) {
-      (trx.afterCommit ??= []).push(hook);
+    const scope = getAfterCommitScope(this.internal.asyncStorage);
+    if (scope) {
+      scope.hooks.push({ scope, hook });
     } else {
       const { adapter } = this.q;
       queueMicrotask(() => runAfterCommitHook(adapter, hook));

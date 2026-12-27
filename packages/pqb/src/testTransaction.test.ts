@@ -1452,6 +1452,92 @@ describe('testTransaction', () => {
       },
     );
 
+    it('should not run the hooks of a failed transaction after the next one (#1204)', async () => {
+      const localDb = createLocalDb();
+      const root = await testTransaction.start(localDb);
+      const failedHook = jest.fn();
+      const hook = jest.fn();
+
+      await localDb
+        .transaction(async () => {
+          localDb.afterCommit(failedHook);
+          throw new Error('error');
+        })
+        .catch(noop);
+      await localDb.transaction(async () => localDb.afterCommit(hook));
+      await root.close();
+
+      expect(failedHook).not.toHaveBeenCalled();
+      expect(hook).toHaveBeenCalledTimes(1);
+    });
+
+    it('should run the hooks of parallel transactions after their own transaction', async () => {
+      const localDb = createLocalDb();
+      const root = await testTransaction.start(localDb);
+      const hook1 = jest.fn();
+      const hook2 = jest.fn();
+      const added = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+
+      const transaction1 = localDb.transaction(async () => {
+        localDb.afterCommit(hook1);
+        added.resolve();
+        await release.promise;
+      });
+      await added.promise;
+      await localDb.transaction(async () => localDb.afterCommit(hook2));
+      expect(hook1).not.toHaveBeenCalled();
+      expect(hook2).toHaveBeenCalledTimes(1);
+
+      release.resolve();
+      await transaction1;
+      expect(hook1).toHaveBeenCalledTimes(1);
+      await root.close();
+    });
+
+    it('should not run a hook of a failed transaction that is added after a parallel one has ended', async () => {
+      const localDb = createLocalDb();
+      const root = await testTransaction.start(localDb);
+      const hook = jest.fn();
+
+      const { opened, release, transaction } = holdTransaction(localDb);
+      await opened;
+      let added = false;
+      await localDb
+        .transaction(async () => {
+          release();
+          await transaction;
+          localDb.afterCommit(hook);
+          added = true;
+          throw new Error('error');
+        })
+        .catch(noop);
+      await new Promise(setImmediate);
+
+      expect(added).toBe(true);
+      expect(hook).not.toHaveBeenCalled();
+      await root.close();
+    });
+
+    it('should run a hook of a new transaction started by code that outlives its transaction', async () => {
+      const localDb = createLocalDb();
+      const root = await testTransaction.start(localDb);
+      const hook = jest.fn();
+      const release = Promise.withResolvers<void>();
+
+      let work: Promise<unknown> | undefined;
+      await localDb.transaction(async () => {
+        work = release.promise.then(() =>
+          localDb.transaction(async () => localDb.afterCommit(hook)),
+        );
+      });
+      release.resolve();
+      await work;
+
+      expect(hook).toHaveBeenCalledTimes(1);
+      await root.close();
+    });
+
     it('should roll back a test transaction of another instance sharing the adapter after the promise returned by its after-commit hook settles', async () => {
       const localDb = createLocalDb();
       const other = createDbWithAdapter({ adapter: localDb.q.adapter });

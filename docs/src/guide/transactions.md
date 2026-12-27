@@ -262,6 +262,8 @@ await db.$transaction(async () => {
 });
 ```
 
+The hook doesn't run if its transaction, nested or not, was rolled back.
+
 If the callback throws, it causes `unhandledRejection` with [AfterCommitError](/guide/hooks#aftercommiterror),
 unless a query of the transaction handles it with [catchAfterCommitError](/guide/hooks#catchaftercommiterror).
 

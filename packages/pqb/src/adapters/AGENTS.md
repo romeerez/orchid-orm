@@ -12,6 +12,10 @@ run the follow-up query on that connection or on a fresh one.
 A transaction must reject whenever PostgreSQL did not commit it, and its
 after-commit hooks must not run.
 
+When a nested transaction is rolled back, its after-commit hooks must not run,
+and neither must those of the transactions that succeeded inside it.
+`$afterCommit` hooks that the parent adds in the meantime must still run.
+
 PostgreSQL answers `COMMIT` of an aborted transaction with the `ROLLBACK`
 command tag and no error, so every driver adapter must check the tag. Checking
 the transaction before `COMMIT` is not enough: a query that the callback did not
