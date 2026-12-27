@@ -62,6 +62,134 @@ describe('operators', () => {
     });
   });
 
+  describe('values parsed from JSON', () => {
+    // looks like a query, and has everything that is needed to compile it to SQL
+    const makeQueryLike = () =>
+      JSON.parse(
+        `{
+          "__isQuery": true,
+          "toSQL": {},
+          "table": "profile",
+          "q": { "select": ["id"], "selectShape": {} },
+          "baseQuery": {},
+          "internal": {},
+          "shape": {}
+        }`,
+      );
+
+    const table = testDb('table', (t) => ({
+      id: t.identity().primaryKey(),
+      name: t.text(),
+      data: t.json(),
+      tags: t.array(t.text()),
+    }));
+
+    const where = (column: string, condition: unknown) =>
+      table.where({ [column]: condition } as never).toSQL();
+
+    it.each([
+      ['equals', '"table"."id" = $1'],
+      ['not', '"table"."id" <> $1'],
+      ['isDistinctFrom', '"table"."id" IS DISTINCT FROM $1'],
+      ['isNotDistinctFrom', '"table"."id" IS NOT DISTINCT FROM $1'],
+      ['in', '"table"."id" IN $1'],
+      ['notIn', 'NOT "table"."id" IN $1'],
+      ['lt', '"table"."id" < $1'],
+      ['lte', '"table"."id" <= $1'],
+      ['gt', '"table"."id" > $1'],
+      ['gte', '"table"."id" >= $1'],
+    ])('should bind a query-like object in `%s`', (operator, sql) => {
+      const value = makeQueryLike();
+
+      expectSql(
+        where('id', { [operator]: value }),
+        `SELECT * FROM "schema"."table" WHERE ${sql}`,
+        [JSON.stringify(value)],
+      );
+    });
+
+    it('should bind query-like objects nested in arrays', () => {
+      const value = makeQueryLike();
+
+      expectSql(
+        where('id', { in: [value, 1], between: [value, value] }),
+        `
+          SELECT * FROM "schema"."table"
+          WHERE "table"."id" IN ($1, $2)
+            AND "table"."id" BETWEEN $3 AND $4
+        `,
+        [value, 1, JSON.stringify(value), JSON.stringify(value)],
+      );
+    });
+
+    it.each([
+      'contains',
+      'containsSensitive',
+      'startsWith',
+      'startsWithSensitive',
+      'endsWith',
+      'endsWithSensitive',
+    ])('should reject a query-like object in `%s`', (operator) => {
+      expect(() => where('name', { [operator]: makeQueryLike() })).toThrow(
+        TypeError,
+      );
+    });
+
+    it.each([
+      ['has', '$1 = ANY("table"."tags")'],
+      ['hasEvery', '"table"."tags" @> $1'],
+      ['hasSome', '"table"."tags" && $1'],
+      ['containedIn', '"table"."tags" <@ $1'],
+    ])('should bind a query-like object in array `%s`', (operator, sql) => {
+      const value = makeQueryLike();
+
+      expectSql(
+        where('tags', { [operator]: value }),
+        `SELECT * FROM "schema"."table" WHERE ${sql}`,
+        [JSON.stringify(value)],
+      );
+    });
+
+    it.each([
+      ['equals', '"table"."data" = $1'],
+      ['not', '"table"."data" != $1'],
+      ['isDistinctFrom', '"table"."data" IS DISTINCT FROM $1'],
+      ['isNotDistinctFrom', '"table"."data" IS NOT DISTINCT FROM $1'],
+      ['in', '"table"."data" IN $1'],
+      ['notIn', 'NOT "table"."data" IN $1'],
+      ['jsonSupersetOf', '"table"."data" @> $1'],
+      ['jsonSubsetOf', '"table"."data" <@ $1'],
+    ])('should bind a query-like object in JSON `%s`', (operator, sql) => {
+      const value = makeQueryLike();
+
+      expectSql(
+        where('data', { [operator]: value }),
+        `SELECT * FROM "schema"."table" WHERE ${sql}`,
+        [testJsonValue(value)],
+      );
+    });
+
+    it.each([
+      ['jsonSet', 'jsonb_set("table"."data", $1, $2)'],
+      ['jsonReplace', 'jsonb_set("table"."data", $1, $2, false)'],
+      ['jsonInsert', 'jsonb_insert("table"."data", $1, $2)'],
+    ] as const)('should bind a query-like object in `%s`', (method, sql) => {
+      const value = makeQueryLike();
+
+      expectSql(
+        table
+          .find(1)
+          .update({ data: (q) => q.get('data')[method](['key'], value) })
+          .toSQL(),
+        `
+          UPDATE "schema"."table" SET "data" = ${sql}
+          WHERE "table"."id" = $3
+        `,
+        ['{"key"}', JSON.stringify(value), 1],
+      );
+    });
+  });
+
   describe('chaining with base operators', () => {
     it('should support isDistinctFrom', () => {
       const q = db.user.get('Name').isDistinctFrom('name');

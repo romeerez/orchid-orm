@@ -537,5 +537,14 @@ export interface QueryOrExpressionBooleanOrNullResult {
 export const isQueryReturnsAll = (q: Query) =>
   !q.q.returnType || q.q.returnType === 'all';
 
+/**
+ * Whether the value is a query object.
+ *
+ * Values and conditions can come from user input, and parsed JSON can have `__isQuery`, but not a method.
+ * It isn't `instanceof`, because an app can load two copies of the library, such as the ESM and the CommonJS build.
+ */
 export const isQuery = (q: unknown): q is IsQuery =>
-  !!q && typeof q === 'object' && '__isQuery' in q && q.__isQuery === true;
+  !!q &&
+  typeof q === 'object' &&
+  (q as Query).__isQuery === true &&
+  typeof (q as Query).toSQL === 'function';

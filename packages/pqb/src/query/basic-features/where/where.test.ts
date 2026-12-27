@@ -6,6 +6,7 @@ import {
   PostData,
   ProfileData,
   sql,
+  testDb,
   UserData,
   UserSelectAll,
   UserSelectAllWithTable,
@@ -148,6 +149,96 @@ describe('where', () => {
     text: 'Text',
     selectFrom: `SELECT ${UserSelectAll} FROM "schema"."user" "User"`,
   });
+});
+
+describe('where conditions parsed from JSON', () => {
+  // looks like a query, and has everything that is needed to compile it to SQL
+  const makeQueryLike = () =>
+    JSON.parse(
+      `{
+        "__isQuery": true,
+        "toSQL": {},
+        "prototype": {},
+        "baseQuery": {},
+        "table": "profile",
+        "q": { "as": "alias", "and": [{ "id": 1 }], "selectShape": {} },
+        "internal": {},
+        "shape": {}
+      }`,
+    );
+
+  it('should not treat a query-like object as a query', () => {
+    const conditions = makeQueryLike();
+
+    for (const arg of [
+      conditions,
+      { AND: conditions },
+      { OR: [{ Id: 1 }, conditions] },
+      { NOT: conditions },
+    ]) {
+      expect(() => db.user.where(arg).toSQL()).toThrow(
+        'Unknown column toSQL provided to condition',
+      );
+    }
+  });
+
+  it('should not treat a query-like value of a column as a query', () => {
+    expect(() => db.user.where({ Id: makeQueryLike() }).toSQL()).toThrow(
+      'Unknown operator __isQuery provided to condition',
+    );
+  });
+
+  it('should reject a query-like object as values of `IN`', () => {
+    const message =
+      'Values of `IN` must be an array, a query, or an expression';
+
+    expect(() =>
+      db.user
+        .where({ IN: { columns: ['Id'], values: makeQueryLike() } })
+        .toSQL(),
+    ).toThrow(message);
+
+    expect(() =>
+      db.user.whereIn(['Id', 'Name'], makeQueryLike()).toSQL(),
+    ).toThrow(message);
+  });
+
+  it.each(['prototype', 'baseQuery'])(
+    'should handle a condition on a column named `%s`',
+    (column) => {
+      const table = testDb('table', (t) => ({
+        id: t.identity().primaryKey(),
+        [column]: t.name('column').text(),
+      }));
+
+      expectSql(
+        table
+          .select('id')
+          .where({ [column]: 'value' } as never)
+          .toSQL(),
+        `SELECT "table"."id" FROM "schema"."table" WHERE "table"."column" = $1`,
+        ['value'],
+      );
+
+      // an empty `notIn` list must not permit a mutation of all records
+      const all = table.where({ [column]: { notIn: [] } } as never);
+      expect(() => all.update({ [column]: 'value' } as never).toSQL()).toThrow(
+        'Dangerous update without conditions',
+      );
+      expect(() => all.delete().toSQL()).toThrow(
+        'Dangerous delete without conditions',
+      );
+    },
+  );
+
+  it.each([null, 1, 'string'])(
+    'should reject %p as nested conditions',
+    (value) => {
+      for (const arg of [{ AND: value }, { OR: [value] }, { NOT: value }]) {
+        expect(() => db.user.where(arg as never).toSQL()).toThrow(TypeError);
+      }
+    },
+  );
 });
 
 describe('whereOneOf', () => {

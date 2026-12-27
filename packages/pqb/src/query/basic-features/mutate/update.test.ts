@@ -740,6 +740,23 @@ describe('update', () => {
     });
   });
 
+  it('should encode a value parsed from JSON that looks like a query', () => {
+    const table = testDb('table', (t) => ({
+      id: t.identity().primaryKey(),
+      data: t.text().encode((value: unknown) => JSON.stringify(value)),
+    }));
+    const json = '{"__isQuery":true}';
+
+    expectSql(
+      table
+        .find(1)
+        .update({ data: JSON.parse(json) })
+        .toSQL(),
+      `UPDATE "schema"."table" SET "data" = $1 WHERE "table"."id" = $2`,
+      [json, 1],
+    );
+  });
+
   it('should strip unknown keys', () => {
     const query = db.user.find(1).update({
       Name: 'name',

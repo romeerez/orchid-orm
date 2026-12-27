@@ -1,4 +1,4 @@
-import { Query } from '../../query';
+import { isQuery, Query } from '../../query';
 import { columnToSqlNotSelect } from '../../sql/column-to-sql';
 import { JoinItemArgs, processJoinItem } from '../join/join.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
@@ -306,10 +306,7 @@ const isUnrestrictedGroup = (and: WhereItem[]) => {
  * rather than as a relation condition, a sub-query, or an expression.
  */
 const isColumnConditions = (item: WhereItem): item is RecordUnknown =>
-  !isRelationCondition(item) &&
-  !('prototype' in item) &&
-  !('baseQuery' in item) &&
-  !isExpression(item);
+  !isRelationCondition(item) && !isQuery(item) && !isExpression(item);
 
 /**
  * Whether `processWhere` reads the value of a column condition as operators, such as `{ gt: 5 }`,
@@ -320,7 +317,7 @@ const isColumnOperators = (value: unknown): value is RecordUnknown =>
   value !== null &&
   !(value instanceof Date) &&
   !Array.isArray(value) &&
-  !('baseQuery' in value) &&
+  !isQuery(value) &&
   !isExpression(value);
 
 const whereSpecialKeys = new Set([
@@ -364,7 +361,8 @@ const processWhere = (
     return;
   }
 
-  if ('prototype' in data || 'baseQuery' in data) {
+  // `in` throws on a nested condition that is not an object, such as `{ AND: null }`
+  if ('__isQuery' in data && isQuery(data)) {
     const query = data as Query;
     if (query.q.expr) {
       if (query.q.subQuery === 1) {
@@ -643,8 +641,12 @@ const pushIn = (
     value = `(${value})`;
   } else if (isExpression(arg.values)) {
     value = arg.values.toSQL(ctx, quotedAs);
-  } else {
+  } else if (isQuery(arg.values)) {
     value = `(${moveMutativeQueryToCte(ctx, arg.values)})`;
+  } else {
+    throw new Error(
+      'Values of `IN` must be an array, a query, or an expression',
+    );
   }
 
   const columnsSql = arg.columns

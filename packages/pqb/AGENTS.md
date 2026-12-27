@@ -21,6 +21,19 @@ or `getOptional`.
 input, output, and query TypeScript types together. It does not configure a
 PostgreSQL custom type; that separate concern belongs to `t.type(name)`.
 
+## Internal objects among user input
+
+Conditions, operator arguments, and values to write can be unvalidated JSON.
+Recognize an internal object among them, such as a query, by what JSON can't
+have: a method, a symbol, or a class. A string key with a plain value is not
+enough.
+
+Don't use `instanceof` for queries and the conditions they contain: an app can
+load both the ESM and the CommonJS build, and a query of one works as a
+sub-query of the other. `jest-setup.ts` rejects a sub-query of another copy
+as unprepared, so check such a change by comparing the SQL with both builds
+loaded outside of Jest.
+
 ## Test transactions
 
 Keep the testTransaction guide to usage and outcomes; put guarantees and edge
