@@ -295,6 +295,10 @@ db.$transaction(async () => {
 });
 ```
 
+PostgreSQL rolls back the transaction even though the callback has succeeded.
+`$transaction` rejects, and after-commit hooks don't run.
+Depending on the driver, the error can be the original error of the query or `TransactionRolledBackError`.
+
 You can use `catch` method on a query instead of `try-catch` to surpass the problem.
 The following transaction won't fail:
 

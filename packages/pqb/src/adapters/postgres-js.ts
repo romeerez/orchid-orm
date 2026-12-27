@@ -13,10 +13,11 @@ import {
   DriverAdapter,
   QuerySchema,
   noop,
+  TransactionRolledBackError,
 } from 'pqb/internal';
 import { createDbWithAdapter } from 'pqb';
 import { HackySavepointState, SavepointCallback } from './adapter';
-import { parseInterval } from './driver-adapter-shared';
+import { checkCommitTag, parseInterval } from './driver-adapter-shared';
 import { patchPostgresJsArrayParsers } from './postgres-js-array-parser-patch';
 
 export interface CreatePostgresJsDbOptions<
@@ -110,6 +111,13 @@ const types: Record<string, Partial<postgres.PostgresType>> = {
   },
 };
 
+interface TransactionSqlWithFailed extends TransactionSql {
+  /**
+   * Whether a query has failed on this client: postgres.js remembers its error, rolls back, and rejects with it.
+   */
+  __failed?: boolean;
+}
+
 export const PostgresJsAdapter: DriverAdapter = {
   manualPool: false,
 
@@ -161,7 +169,7 @@ export const PostgresJsAdapter: DriverAdapter = {
   },
 
   async queryClient<T = QueryResultRow>(
-    client: TransactionSql,
+    client: TransactionSqlWithFailed,
     text: string,
     values?: unknown[],
     arraysMode?: boolean,
@@ -177,7 +185,14 @@ export const PostgresJsAdapter: DriverAdapter = {
 
     // Schedule this query before a subsequent `SAVEPOINT` issued by the driver.
     // Awaiting the query directly defers scheduling by an extra microtask.
-    const result = await query.execute();
+    let result;
+    try {
+      result = await query.execute();
+    } catch (err) {
+      client.__failed = true;
+      throw err;
+    }
+
     if (result.constructor === Array) {
       return (result as RawResult[]).map((res) =>
         makePostgresJsResult(res, arraysMode),
@@ -203,22 +218,49 @@ export const PostgresJsAdapter: DriverAdapter = {
     cb: (adapter: DriverClient) => Promise<Result>,
     options?: string,
   ): Promise<Result> {
-    let ok: boolean | undefined;
-    let result: unknown;
+    return new Promise<Result>((resolve, reject) => {
+      let resolved = false;
 
-    const fn = (sql: TransactionSql): Promise<Result> =>
-      cb(sql as DriverClient).then((res) => {
-        ok = true;
-        return (result = res);
-      });
+      const fn = async (sql: TransactionSqlWithFailed) => {
+        const result = await cb(sql as DriverClient);
+        resolved = true;
 
-    return (options ? client.begin(options, fn) : client.begin(fn)).catch(
-      (err) => {
-        if (ok) return result;
+        // postgres.js v3, unlike v4, ignores that PostgreSQL answers `COMMIT` of an aborted transaction with `ROLLBACK`.
+        // So commit here instead of the driver, and check the answer.
+        // v3 has no `rollback` method.
+        if (!sql.rollback && !sql.__failed) {
+          sql
+            .unsafe('COMMIT')
+            .then(({ command }) => {
+              checkCommitTag(command);
+              resolve(result);
+            })
+            .catch(reject);
 
-        throw err;
-      },
-    ) as never;
+          // Never let the driver continue: after `COMMIT`, the connection may already run a transaction of other code,
+          // and the driver would send its own `COMMIT` or `ROLLBACK` there.
+          // It is safe to leave this promise pending: the driver returns the connection to the pool
+          // when PostgreSQL answers `COMMIT`, without waiting for the promise.
+          return new Promise<never>(noop);
+        }
+
+        return result;
+      };
+
+      (options ? client.begin(options, fn) : client.begin(fn)).then(
+        resolve,
+        (err) => {
+          // The transaction was aborted, and postgres.js doesn't know the original error.
+          // The first code is of a query that started after that, the second one is of `COMMIT` in v4.
+          reject(
+            resolved &&
+              (err.code === '25P02' || err.code === 'TRANSACTION_ROLLED_BACK')
+              ? new TransactionRolledBackError()
+              : err,
+          );
+        },
+      );
+    });
   },
 
   async savepoint<T>(

@@ -18,7 +18,7 @@ import {
 } from 'pqb/internal';
 import { createDbWithAdapter } from 'pqb';
 import { HackySavepointState, SavepointCallback } from './adapter';
-import { parseInterval } from './driver-adapter-shared';
+import { checkCommitTag, parseInterval } from './driver-adapter-shared';
 
 const schemaConfig: AdapterSchemaConfigOptions = {
   arrayEncode: (input) => {
@@ -117,6 +117,7 @@ interface BunSqlQuery<
 interface BunSqlResult<Row = unknown> extends Array<Row> {
   count?: number;
   affectedRows?: number;
+  command?: string;
 }
 
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -246,7 +247,8 @@ export const BunAdapter: DriverAdapter = {
         throw err;
       }
 
-      await queryClient(client, 'COMMIT');
+      const commit = await queryClient(client, 'COMMIT');
+      checkCommitTag((commit as BunQueryResult<unknown>).command);
       return result as Result;
     } finally {
       releaseBunClient(client);
@@ -439,6 +441,10 @@ class BunQueryResult<T> implements QueryResult<T> {
 
     // creating new Array because BunSqlResult is not a real array - can't do spread on it
     this.rows = Array.from(result) as T[];
+  }
+
+  get command() {
+    return this.result.command;
   }
 
   get fields(): QueryResult<T>['fields'] {
