@@ -4,13 +4,13 @@ export type QuerySchema = (() => string) | string;
 
 interface HasQuerySchema {
   q: {
-    schema?: QuerySchema;
+    schema?: QuerySchema | null;
   };
 }
 
 export const getQuerySchema = (query: HasQuerySchema): string | undefined => {
   const { schema } = query.q;
-  return typeof schema === 'function' ? schema() : schema;
+  return typeof schema === 'function' ? schema() : (schema ?? undefined);
 };
 
 export class QueryWithSchema {

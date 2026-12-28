@@ -181,6 +181,27 @@ describe('from multiple', () => {
       },
     ]);
   });
+
+  it('should not add the schema of the table to names of CTEs', async () => {
+    await db.user.insert(UserData);
+
+    const q = db.user
+      .with('ids', db.user.select('Id'))
+      .with('names', db.user.select('Name'))
+      .from(['ids', 'names'])
+      .select('ids.Id', 'names.Name');
+
+    expectSql(
+      q.toSQL(),
+      `
+        WITH
+          "ids" AS (SELECT "User"."id" "Id" FROM "schema"."user" "User"),
+          "names" AS (SELECT "User"."name" "Name" FROM "schema"."user" "User")
+        SELECT "ids"."Id", "names"."Name" FROM "ids", "names"
+      `,
+    );
+    expect(await q).toEqual([{ Id: expect.any(Number), Name: UserData.Name }]);
+  });
 });
 
 describe('fromSql', () => {

@@ -99,7 +99,7 @@ export const _with = (
     | PickQueryResult
     | ((q: CteQueryBuilder<PickQueryWithDataColumnTypes>) => PickQueryResult),
   options?: CteArgsOptions,
-  prepend?: boolean,
+  isNestedWrite?: boolean,
 ) => {
   let query: Query;
   if (typeof queryArg === 'function') {
@@ -120,8 +120,7 @@ export const _with = (
   _addCte(q, {
     n: name,
     o: options as CteOptions,
-    q: prepareSubQueryForSql(q, query, prepend),
-    p: prepend,
+    q: prepareSubQueryForSql(q, query, isNestedWrite),
   });
 
   const shape = getOutputShape(query);

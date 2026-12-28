@@ -98,20 +98,22 @@ export const processStorageOptions = (
 };
 
 // Set only while SQL is being built.
-let currentDefaultSchema: string | undefined;
+let currentDefaultSchema: QuerySchema | undefined;
 
 /**
  * Builds SQL with the given default schema.
  *
  * All queries share the current schema, so `build` must be synchronous,
  * and the previous schema is restored for the SQL that this one is nested in.
+ *
+ * A schema function is called once, when the first table needs the default schema.
  */
 export const buildSqlWithDefaultSchema = <Result>(
   schema: QuerySchema | undefined,
   build: () => Result,
 ): Result => {
   const previous = currentDefaultSchema;
-  currentDefaultSchema = typeof schema === 'function' ? schema() : schema;
+  currentDefaultSchema = schema;
   try {
     return build();
   } finally {
@@ -138,8 +140,17 @@ export const setToSqlWithDefaultSchema = (
         );
 };
 
-export const getQuerySchema = (query: PickQueryQ) =>
-  query.q.schema || currentDefaultSchema;
+/** Returns the default schema for the SQL that is being built. */
+const getDefaultSchema = (): string | undefined => {
+  if (typeof currentDefaultSchema === 'function') {
+    currentDefaultSchema = currentDefaultSchema();
+  }
+  return currentDefaultSchema;
+};
+
+export const getQuerySchema = ({
+  q: { schema },
+}: PickQueryQ): QuerySchema | undefined => schema || getDefaultSchema();
 
 export class QueryStorage {
   async withOptions<Result>(

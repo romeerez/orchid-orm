@@ -434,6 +434,25 @@ describe('join callback with query builder', () => {
       });
     });
 
+    it('should refer to the joined `with` query in nested conditions', () => {
+      for (const name of ['one', 'two'] as const) {
+        const q = db.profile
+          .with(name, db.user.select('Id'))
+          .join(name, (q) => q.where((q) => q.where({ Id: 1 })))
+          .select('Id');
+
+        expectSql(
+          q.toSQL(),
+          `
+            WITH "${name}" AS (SELECT "User"."id" "Id" FROM "schema"."user" "User")
+            SELECT "Profile"."id" "Id" FROM "schema"."profile" "Profile"
+            JOIN "${name}" ON ("${name}"."Id" = $1)
+          `,
+          [1],
+        );
+      }
+    });
+
     describe('join sub query', () => {
       it('should join a sub query with named columns', () => {
         const q = db.user

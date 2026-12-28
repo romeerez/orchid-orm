@@ -758,6 +758,7 @@ export const _joinLateralProcessArg = (
         t.q = {
           ...t.q,
           shape: w.shape,
+          schema: null,
         };
         t.baseQuery = t;
         arg = t;

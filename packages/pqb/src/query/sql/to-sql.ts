@@ -70,6 +70,10 @@ export interface TopToSqlCtx
   // is not set for a raw SQL expression
   q?: QueryData;
   topCTE?: TopCTE;
+  // the main query collects CTEs from its direct sub-queries
+  collectsSubQueryCtes?: true;
+  // names of CTEs that sub-queries have in their own `WITH`
+  localCteNames?: Set<string>;
   tableHook?: TableHook;
   mutativeQueriesSelectRelationsSqlState?: MutativeQueriesSelectRelationsSqlState;
   // `NULL` for the data of hooks is in the select list of the main query.
@@ -177,6 +181,7 @@ export const toSql: ToSql = (
     if (type) topCtx.hasNonSelect = true;
   } else {
     ctx.topCtx = ctx as TopToSqlCtx;
+    ctx.topCtx.collectsSubQueryCtes = true;
   }
 
   ctesToSql(ctx, query.with);

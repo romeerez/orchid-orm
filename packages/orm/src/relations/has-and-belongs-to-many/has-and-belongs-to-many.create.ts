@@ -189,7 +189,7 @@ export const hasAndBelongsToManyCreate = (
 
           const queryWithJoin = _appendQuery(query, joinQuery, (as) => {
             joinRows.q.from = as;
-            joinRows.q.schema = undefined;
+            joinRows.q.schema = null;
             for (let i = 0; i < throughForeignKeyValues.length; i++) {
               throughForeignKeyValues[i]._sql =
                 `"${as}"."${throughPrimaryKeys[i]}"`;
@@ -213,7 +213,7 @@ export const hasAndBelongsToManyCreate = (
 
           _appendQuery(querySelf, query, setMainAs, (as) => {
             joinRows.q.from = as;
-            joinRows.q.schema = undefined;
+            joinRows.q.schema = null;
             for (let i = 0; i < throughForeignKeyValues.length; i++) {
               throughForeignKeyValues[i]._sql =
                 `"${as}"."${throughPrimaryKeys[i]}"`;
@@ -329,7 +329,7 @@ export const hasAndBelongsToManyCreate = (
               createJoinQuery,
               (as) => {
                 createJoinRows.q.from = as;
-                createJoinRows.q.schema = undefined;
+                createJoinRows.q.schema = null;
                 for (let i = 0; i < throughForeignKeyValues.length; i++) {
                   throughForeignKeyValues[i]._sql =
                     `"${as}"."${throughPrimaryKeys[i]}"`;
@@ -355,7 +355,7 @@ export const hasAndBelongsToManyCreate = (
             });
             _appendQuery(querySelf, createQuery, setMainAs, (as) => {
               createJoinRows.q.from = as;
-              createJoinRows.q.schema = undefined;
+              createJoinRows.q.schema = null;
               for (let i = 0; i < throughForeignKeyValues.length; i++) {
                 throughForeignKeyValues[i]._sql =
                   `"${as}"."${throughPrimaryKeys[i]}"`;
@@ -392,7 +392,7 @@ export const hasAndBelongsToManyCreate = (
               joinQuery,
               setJoinRowsFrom: (as: string) => {
                 joinRows.q.from = as;
-                joinRows.q.schema = undefined;
+                joinRows.q.schema = null;
                 for (let i = 0; i < throughForeignKeys.length; i++) {
                   (selectAs[throughForeignKeys[i]] as RawSql)._sql =
                     `"${as}"."${throughPrimaryKeys[i]}"`;

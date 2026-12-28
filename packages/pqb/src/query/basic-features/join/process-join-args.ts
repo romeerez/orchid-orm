@@ -84,6 +84,7 @@ export const processJoinArgs = (
         handleResult: joinToQ.handleResult,
         returnType: 'all',
         logger: joinToQ.logger,
+        schema: null,
       } as QueryData;
       j.baseQuery = j as Query;
 

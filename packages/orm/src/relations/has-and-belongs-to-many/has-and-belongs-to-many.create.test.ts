@@ -121,6 +121,14 @@ describe('hasAndBelongsToMany create', () => {
       expect(chats).toMatchObject([{ Title: 'chat 1' }, { Title: 'chat 2' }]);
     });
 
+    it('should not add the default schema to names of CTEs', async () => {
+      await db.$withOptions({ schema: 'other' }, async () => {
+        await db.user.create({ ...UserData, chats: { create: [ChatData] } });
+      });
+
+      expect(await db.chat.whereExists('users', (q) => q).count()).toBe(1);
+    });
+
     it('should support create using `on`', async () => {
       const q = db.user.select('Id', 'UserKey').create({
         ...UserData,
