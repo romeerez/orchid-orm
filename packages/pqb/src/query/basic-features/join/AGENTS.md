@@ -43,6 +43,23 @@ the SQL of computed columns applied. Outside of it, read the column by that key
 and never apply its SQL again. Test it with a `selectSql` that changes its own
 result when applied twice, and with a column selected under another key.
 
+For `table.*`, omit only extra columns appended for runtime computations.
+A join callback can describe only part of the row. Preserve the existing
+record expression, casts, visible aliases and duplicate keys. Exercise both
+JSON paths against PostgreSQL, including a partial CTE column list, a
+repeated key, an unmatched left join and a dependency reused under an alias.
+
+Joins with the same name must keep the same SQL when only their dependencies
+differ, or they stop being merged into one. Don't omit columns from records
+inside such joins, at any depth. Test it with two nested queries, one of which
+selects the dependency explicitly.
+
+When relation values share a lateral join, use the original query of each value
+to identify its dependencies. The shared join has only the sources of the first
+query. Queries built from the same base query share this join too, and `merge`
+relies on it. If a value name is reused, keep its dependencies.
+Test both orders of the values.
+
 Every condition that is joined with others by `AND` must be in parentheses when
 it has a top-level `OR`; otherwise one branch bypasses the other conditions, and
 `delete` or `updateFrom` changes unrelated records. A condition without `OR` or

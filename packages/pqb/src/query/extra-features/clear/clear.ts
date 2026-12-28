@@ -48,6 +48,8 @@ export class Clear {
           });
         }
       } else {
+        if (clear === 'join' && q.q.joinValueDedup)
+          q.q.detachedJoinValues = true;
         delete (q.q as never as RecordUnknown)[clear];
       }
     });

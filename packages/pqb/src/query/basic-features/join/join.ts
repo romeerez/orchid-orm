@@ -845,8 +845,10 @@ export const _joinLateral = (
       query.q.joinValueDedup = map;
 
       joinQuery.q.select = [];
+      joinQuery.q.keepRecordDeps = true;
       const sql = queryToSql(joinQuery);
       joinQuery.q.select = select;
+      joinQuery.q.keepRecordDeps = undefined;
 
       const items = map.get(sql.text);
       existingValue = items?.find((item) =>
@@ -899,15 +901,20 @@ export const _joinLateral = (
 
   if (joinValueAs) {
     if (existingValue) {
-      existingValue.q.q.select = [
-        {
-          selectAs: {
-            ...((existingValue.q.q.select![0] as SelectAs)
-              .selectAs as SelectAsValue),
-            [joinAs]: joinValueSelect,
-          },
-        },
+      const { q: shared } = existingValue.q;
+      const selectAs = (shared.select![0] as SelectAs)
+        .selectAs as SelectAsValue;
+      shared.select = [
+        { selectAs: { ...selectAs, [joinAs]: joinValueSelect } },
       ];
+      // Queries built from the same base query have the same shared join. When
+      // the name is taken, the value can belong to any of them.
+      setObjectValueImmutable(
+        shared,
+        'sharedBy',
+        joinAs,
+        joinAs in selectAs ? undefined : joinQuery.q,
+      );
 
       return joinValueAs;
     }

@@ -10,7 +10,7 @@ import {
   whereToSql,
 } from '../where/where.sql';
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
-import { JoinedShapes } from '../../query-data';
+import { JoinedShapes, QueryData } from '../../query-data';
 import { RawSql } from '../../expressions/raw-sql';
 import { Column } from '../../../columns/column';
 import { moveMutativeQueryToCte } from '../cte/cte.sql';
@@ -153,6 +153,84 @@ interface SqlJoinItem {
   on?: ConditionSql;
 }
 
+/**
+ * Returns the name that the joined table has in SQL, such as `p` for
+ * `JOIN "person" "p"`. It's unknown for a raw SQL join.
+ */
+export const getJoinAs = (
+  query: Pick<QueryData, 'aliases'>,
+  args: JoinItemArgs,
+): string | undefined => {
+  // JOIN LATERAL
+  if ('l' in args) return _getQueryAliasOrName(query, args.a);
+  // relation
+  if ('j' in args) return getQueryAs(args.j as ToSQLQuery);
+  // CTE
+  if ('w' in args) return args.w;
+  // VALUES
+  if ('d' in args) return args.a;
+  // query or table
+  if ('q' in args) return getQueryAs(args.q as ToSQLQuery);
+  return;
+};
+
+/**
+ * Checks if the query joins something else under the same name as this join.
+ * `updateFrom` is checked too: it can be rendered as a join.
+ */
+const hasOtherJoinWithSameName = (
+  query: Pick<QueryData, 'aliases' | 'join' | 'updateFrom'>,
+  args: JoinItemArgs,
+): boolean => {
+  const { join, updateFrom } = query;
+  // the usual case: this join is the only one
+  if (!join || (join.length === 1 && !updateFrom)) return false;
+
+  const as = getJoinAs(query, args);
+  if (!as) return false;
+
+  if (
+    updateFrom &&
+    updateFrom !== args &&
+    getJoinAs(query, updateFrom) === as
+  ) {
+    return true;
+  }
+
+  return join.some(
+    (item) => item.args !== args && getJoinAs(query, item.args) === as,
+  );
+};
+
+/**
+ * Decides if records inside this join must keep the columns that are selected
+ * only to compute other columns. Returns a value for `keepRecordDeps` of `ctx`.
+ */
+const getKeepRecordDeps = (
+  query: Pick<
+    QueryData,
+    'aliases' | 'join' | 'updateFrom' | 'detachedJoinValues'
+  >,
+  args: JoinItemArgs,
+): boolean | QueryData | undefined => {
+  // only one of these joins is rendered, and only if their SQL is the same
+  if (hasOtherJoinWithSameName(query, args)) return true;
+
+  if (!('l' in args)) return;
+
+  const { q } = args.l;
+  // it's unknown which query the value of this join is selected for
+  if (
+    query.detachedJoinValues &&
+    (q.returnType === 'value' || q.returnType === 'valueOrThrow')
+  ) {
+    return true;
+  }
+
+  // several values are selected from this join, by different queries
+  return q.sharedBy && q;
+};
+
 export const processJoinItem = (
   ctx: ToSQLCtx,
   table: ToSQLQuery,
@@ -162,6 +240,9 @@ export const processJoinItem = (
     as?: string;
     outerAliases?: RecordString;
     aliases?: RecordString;
+    join?: JoinItem[];
+    updateFrom?: JoinItemArgs;
+    detachedJoinValues?: true;
   },
   args: JoinItemArgs,
   quotedAs: string | undefined,
@@ -172,6 +253,11 @@ export const processJoinItem = (
   let on: ConditionSql | undefined;
 
   const forbidLateral = 'u' in args;
+
+  const { keepRecordDeps } = ctx;
+  // the source of EXISTS isn't one of the joins of the query
+  ctx.keepRecordDeps =
+    keepRecordDeps || (!whereExists && getKeepRecordDeps(query, args));
 
   // lateral
   if ('l' in args) {
@@ -344,6 +430,8 @@ export const processJoinItem = (
           : joinConditions(on, whereSql);
     }
   }
+
+  ctx.keepRecordDeps = keepRecordDeps;
 
   return { target, on };
 };
