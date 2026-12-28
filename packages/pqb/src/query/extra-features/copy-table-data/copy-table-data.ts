@@ -2,6 +2,7 @@ import { PickQueryShape } from '../../pick-query-types';
 import { CopyOptions, makeCopySql } from './copy-table-data.sql';
 import { Query } from '../../query';
 import { ToSQLQuery } from '../../sql/to-sql';
+import { setToSqlWithDefaultSchema } from '../../basic-features/storage/storage';
 
 // argument of the `copy` function can accept various options
 type CopyArg<T extends PickQueryShape> = CopyOptions<keyof T['shape']>;
@@ -61,7 +62,9 @@ export function copyTableData<T extends PickQueryShape>(
   // not cloning because not mutating query.q
   const q = Object.create(query) as Query;
 
-  q.toSQL = () => makeCopySql(q as unknown as ToSQLQuery, arg as CopyOptions);
+  setToSqlWithDefaultSchema(q, () =>
+    makeCopySql(q as unknown as ToSQLQuery, arg as CopyOptions),
+  );
 
   return q as never;
 }

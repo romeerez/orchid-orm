@@ -119,7 +119,7 @@ export const ormPrepare = (): OrmPrepareMethods['$prepare'] => {
       if (prepared) {
         cached = prepared;
       } else {
-        const sql = query.toSQL(true);
+        const sql = query.toSQL();
         cached = {
           query: Object.create(query) as Query,
           sql,

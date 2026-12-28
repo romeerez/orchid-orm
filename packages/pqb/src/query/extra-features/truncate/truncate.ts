@@ -2,6 +2,7 @@ import { Query, SetQueryReturnsVoid } from '../../query';
 import { _queryExec, throwIfReadOnly } from '../../query.utils';
 import { makeTruncateSql } from './truncate.sql';
 import { _clone } from '../../basic-features/clone/clone';
+import { setToSqlWithDefaultSchema } from '../../basic-features/storage/storage';
 
 export class QueryTruncate {
   /**
@@ -28,7 +29,7 @@ export class QueryTruncate {
 
     const query = Object.create(_clone(this)) as Query;
 
-    query.toSQL = () => makeTruncateSql(query, options);
+    setToSqlWithDefaultSchema(query, () => makeTruncateSql(query, options));
 
     return _queryExec(query) as never;
   }

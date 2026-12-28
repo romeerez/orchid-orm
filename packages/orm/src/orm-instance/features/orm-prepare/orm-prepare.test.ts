@@ -34,6 +34,20 @@ describe('$prepare', () => {
     ]);
   });
 
+  it('uses the default schema of the scope that calls it first', async () => {
+    const user = db.user.withSchema(undefined);
+    const countUsers = db.$prepare(() => user.count());
+
+    // sets another default schema before the call
+    await db.$withOptions({ schema: 'previous' }, async () => user.toSQL());
+
+    const count = await db.$withOptions({ schema: 'schema' }, async () =>
+      countUsers(),
+    );
+
+    expect(count).toBe(0);
+  });
+
   it('runs one query to find and one to create a record in each call of `orCreate`', async () => {
     const createUser = db.$prepare(() => db.user.find(0).orCreate(UserData));
 

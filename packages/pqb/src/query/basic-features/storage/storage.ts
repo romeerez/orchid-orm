@@ -15,6 +15,8 @@ import type {
 } from '../../../adapters/features/sql-session-context';
 import { PickQueryQ, PickQueryQAndInternal } from '../../pick-query-types';
 import { QuerySchema } from '../schema/schema';
+import type { Query } from '../../query';
+import type { Sql } from '../../sql/sql';
 
 export type { SqlSessionState } from '../../../adapters/features/sql-session-context';
 
@@ -95,9 +97,45 @@ export const processStorageOptions = (
   return result;
 };
 
+// Set only while SQL is being built.
 let currentDefaultSchema: string | undefined;
-export const setCurrentDefaultSchema = (schema: QuerySchema | undefined) => {
+
+/**
+ * Builds SQL with the given default schema.
+ *
+ * All queries share the current schema, so `build` must be synchronous,
+ * and the previous schema is restored for the SQL that this one is nested in.
+ */
+export const buildSqlWithDefaultSchema = <Result>(
+  schema: QuerySchema | undefined,
+  build: () => Result,
+): Result => {
+  const previous = currentDefaultSchema;
   currentDefaultSchema = typeof schema === 'function' ? schema() : schema;
+  try {
+    return build();
+  } finally {
+    currentDefaultSchema = previous;
+  }
+};
+
+/**
+ * Replaces `toSQL` of the query with a function that builds other SQL,
+ * and sets the default schema for it.
+ */
+export const setToSqlWithDefaultSchema = (
+  query: Query,
+  build: () => Sql,
+): void => {
+  // `then` sets the default schema on its own.
+  // Compare with `true`, because `toSQL` can be called with an object.
+  query.toSQL = (callFromThen) =>
+    callFromThen === true
+      ? build()
+      : buildSqlWithDefaultSchema(
+          query.internal.asyncStorage.getStore()?.schema,
+          build,
+        );
 };
 
 export const getQuerySchema = (query: PickQueryQ) =>

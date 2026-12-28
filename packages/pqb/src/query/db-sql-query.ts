@@ -12,6 +12,7 @@ import { sqlSessionContextGetStateFromAsyncState } from '../adapters/features/sq
 import { RecordUnknown } from '../utils';
 import { TopToSqlCtx, ToSQLCtx } from './sql/to-sql';
 import { QueryInternal } from './query-internal';
+import { buildSqlWithDefaultSchema } from './basic-features/storage/storage';
 
 // Argument for `query` and `queryArrays`, it can be a SQL template literal, or a raw SQL object.
 export type SQLQueryArgs = TemplateLiteralArgs | [RawSqlBase];
@@ -105,31 +106,25 @@ export const performQuery = async <Result = QueryResult>(
   method: 'query' | 'arrays',
 ): Promise<Result> => {
   const trx = q.internal.asyncStorage.getStore();
-  let sql: Sql;
-  if (isRawSQL(args[0])) {
-    const values: unknown[] = [];
-    sql = {
-      text: args[0].toSQL({ values }),
-      values,
-    };
-  } else {
-    const values: unknown[] = [];
+  const values: unknown[] = [];
+  const sql: Sql = {
+    text: buildSqlWithDefaultSchema(trx?.schema, () => {
+      if (isRawSQL(args[0])) return args[0].toSQL({ values });
 
-    const ctx: ToSQLCtx = {
-      topCtx: undefined as never,
-      qb: q.qb,
-      q: q.q,
-      sql: [],
-      values,
-      selectedCount: 0,
-    };
-    ctx.topCtx = ctx as TopToSqlCtx;
+      const ctx: ToSQLCtx = {
+        topCtx: undefined as never,
+        qb: q.qb,
+        q: q.q,
+        sql: [],
+        values,
+        selectedCount: 0,
+      };
+      ctx.topCtx = ctx as TopToSqlCtx;
 
-    sql = {
-      text: templateLiteralToSQL(args as TemplateLiteralArgs, ctx),
-      values,
-    };
-  }
+      return templateLiteralToSQL(args as TemplateLiteralArgs, ctx);
+    }),
+    values,
+  };
 
   const log = trx?.log ?? q.q.log;
   let logData: unknown | undefined;
