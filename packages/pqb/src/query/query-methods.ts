@@ -463,16 +463,6 @@ export class QueryMethods<ColumnTypes> {
    * ```
    *
    * `toSQL` is called internally when awaiting a query.
-   *
-   * It is caching the result. Not mutating query methods are resetting the cache, but need to be careful with mutating methods that start with `_` - they won't reset the cache, which may lead to unwanted results.
-   *
-   * `toSQL` optionally accepts such parameters:
-   *
-   * ```ts
-   * type ToSqlOptions = {
-   *   values?: [];
-   * };
-   * ```
    */
   toSQL(this: ToSQLQuery, callFromThen?: boolean): Sql {
     return toSql(
