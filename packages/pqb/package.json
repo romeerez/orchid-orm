@@ -1,6 +1,6 @@
 {
   "name": "pqb",
-  "version": "0.73.61",
+  "version": "0.73.62",
   "description": "Postgres query builder",
   "keywords": [
     "pg",

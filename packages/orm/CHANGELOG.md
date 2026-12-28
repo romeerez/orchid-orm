@@ -1,5 +1,22 @@
 # orchid-orm
 
+## 1.79.2
+
+### Patch Changes
+
+- 091b90b2: Security: treat plain objects passed as column values to `create`, `insert`, and `update` as data, even when they resemble internal SQL expressions
+- 9f541e60: Fix after-commit hooks: don't run those of a nested `$transaction` that was rolled back, and don't lose those added inside `$withOptions` (#1208, #1204, #1006)
+- 2174ceee: Security: don't treat undocumented `ON`, `EXISTS`, and `SEARCH` keys of a plain object as internal conditions in `where`
+- 94cc35fc: Security: don't treat plain objects, such as parsed JSON, as sub-queries in `where` conditions and operators
+- 8b2c7512: Security: throw on a non-empty invalid sort direction in `order`, `search`, window functions, and aggregates
+- Updated dependencies [091b90b2]
+- Updated dependencies [9f541e60]
+- Updated dependencies [2174ceee]
+- Updated dependencies [94cc35fc]
+- Updated dependencies [8b2c7512]
+  - pqb@0.73.62
+  - rake-db@2.37.74
+
 ## 1.79.1
 
 ### Patch Changes
