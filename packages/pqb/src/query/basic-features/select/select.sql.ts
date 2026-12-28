@@ -568,7 +568,6 @@ const isEmptySelect = (shape: Column.QueryColumns, columnsCount?: number) =>
 const pushSubQuerySql = (
   ctx: ToSQLCtx,
   mainQuery: {
-    joinedShapes?: QueryData['joinedShapes'];
     returnType?: QueryData['returnType'];
     getColumn?: Column;
   },
@@ -614,9 +613,8 @@ const pushSubQuerySql = (
       case 'one':
       case 'oneOrThrow': {
         const table = query.q.joinedForSelect;
-        const shape = mainQuery.joinedShapes?.[
-          as
-        ] as unknown as Column.Shape.Data;
+        const shape = query.q
+          .joinedForSelectShape as unknown as Column.Shape.Data;
         sql = makeRowToJson(ctx, table, shape, false);
         break;
       }

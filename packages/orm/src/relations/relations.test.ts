@@ -224,6 +224,354 @@ describe('relations', () => {
     );
   });
 
+  describe.each(['decimal', 'selectSql'] as const)(
+    'selecting a relation back to the table of the main query when it has a `%s` column (#1119)',
+    (kind) => {
+      const { defineTable } = createTableFactory({ schema: 'schema' });
+
+      const UserTable = defineTable('user', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+        Name: t.name('name').text(),
+        balance:
+          kind === 'decimal'
+            ? t.decimal().nullable()
+            : t
+                .integer()
+                .nullable()
+                .selectSql((column) => sql`abs(${column})`),
+      })).relations((user) => ({
+        profile: user('Id').hasOne(() => ProfileTable('UserId')),
+        profiles: user('Id').hasMany(() => ProfileTable('UserId')),
+      }));
+
+      const ProfileTable = defineTable('profile', (t) => ({
+        Id: t.name('id').identity().primaryKey(),
+        UserId: t.name('user_id').integer().nullable(),
+        Bio: t.name('bio').text().nullable(),
+      })).relations((profile) => ({
+        user: profile('UserId').belongsTo(() => UserTable('Id')),
+      }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      let userId: number;
+      beforeEach(async () => {
+        const ids = await db.user.pluck('Id').createMany([
+          { ...UserData, Name: 'Ann', Balance: '1' },
+          { ...UserData, Name: 'Bob', Balance: '1' },
+        ]);
+        userId = ids[0];
+
+        await db.profile.createMany(
+          ids.map((UserId) => ({ ...ProfileData, UserId })),
+        );
+      });
+
+      it('should select it in a `hasOne` relation', async () => {
+        const q = local.user
+          .select({
+            profile: (q) =>
+              q.profile.select('Bio', { user: (q) => q.user.select('Name') }),
+          })
+          .order('Id');
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT row_to_json("profile".*) "profile"
+            FROM "schema"."user"
+            LEFT JOIN LATERAL (
+              SELECT "profile"."bio" "Bio", row_to_json("user2".*) "user"
+              FROM "schema"."profile"
+              LEFT JOIN LATERAL (
+                SELECT "user2"."name" "Name"
+                FROM "schema"."user" "user2"
+                WHERE "user2"."id" = "profile"."user_id"
+              ) "user2" ON true
+              WHERE "profile"."user_id" = "user"."id"
+            ) "profile" ON true
+            ORDER BY "user"."id" ASC
+          `,
+        );
+
+        const res = await q;
+
+        assertType<
+          typeof res,
+          {
+            profile:
+              | { Bio: string | null; user: { Name: string } | undefined }
+              | undefined;
+          }[]
+        >();
+
+        expect(res).toEqual([
+          { profile: { Bio: ProfileData.Bio, user: { Name: 'Ann' } } },
+          { profile: { Bio: ProfileData.Bio, user: { Name: 'Bob' } } },
+        ]);
+      });
+
+      it('should select it in a `hasMany` relation', async () => {
+        const q = local.user
+          .select({
+            profiles: (q) =>
+              q.profiles.select({ user: (q) => q.user.select('Name') }),
+          })
+          .order('Id');
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT COALESCE("profiles"."profiles", '[]') "profiles"
+            FROM "schema"."user"
+            LEFT JOIN LATERAL (
+              SELECT json_agg(row_to_json(t.*)) "profiles"
+              FROM (
+                SELECT row_to_json("user2".*) "user"
+                FROM "schema"."profile" "profiles"
+                LEFT JOIN LATERAL (
+                  SELECT "user2"."name" "Name"
+                  FROM "schema"."user" "user2"
+                  WHERE "user2"."id" = "profiles"."user_id"
+                ) "user2" ON true
+                WHERE "profiles"."user_id" = "user"."id"
+              ) "t"
+            ) "profiles" ON true
+            ORDER BY "user"."id" ASC
+          `,
+        );
+
+        expect(await q).toEqual([
+          { profiles: [{ user: { Name: 'Ann' } }] },
+          { profiles: [{ user: { Name: 'Bob' } }] },
+        ]);
+      });
+
+      it('should select it under a key that differs from the name of the main table', async () => {
+        const q = local.user.find(userId).select({
+          profile: (q) =>
+            q.profile.select({ owner: (q) => q.user.select('Name') }),
+        });
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT row_to_json("profile".*) "profile"
+            FROM "schema"."user"
+            LEFT JOIN LATERAL (
+              SELECT row_to_json("owner".*) "owner"
+              FROM "schema"."profile"
+              LEFT JOIN LATERAL (
+                SELECT "user2"."name" "Name"
+                FROM "schema"."user" "user2"
+                WHERE "user2"."id" = "profile"."user_id"
+              ) "owner" ON true
+              WHERE "profile"."user_id" = "user"."id"
+            ) "profile" ON true
+            WHERE "user"."id" = $1
+            LIMIT 1
+          `,
+          [userId],
+        );
+
+        expect(await q).toEqual({ profile: { owner: { Name: 'Ann' } } });
+      });
+
+      it('should select all its columns', async () => {
+        const q = local.user.find(userId).select({
+          profile: (q) => q.profile.select({ user: (q) => q.user }),
+        });
+
+        const { userJson, balance } =
+          kind === 'decimal'
+            ? {
+                userJson: `
+                  CASE WHEN to_jsonb("user2") IS NULL THEN NULL
+                  ELSE json_build_object(
+                    'Id', "user2"."Id",
+                    'Name', "user2"."Name",
+                    'balance', "user2"."balance"::text
+                  ) END
+                `,
+                balance: '"balance"',
+              }
+            : {
+                userJson: 'row_to_json("user2".*)',
+                balance: '(abs("user2"."balance")) "balance"',
+              };
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT row_to_json("profile".*) "profile"
+            FROM "schema"."user"
+            LEFT JOIN LATERAL (
+              SELECT ${userJson} "user"
+              FROM "schema"."profile"
+              LEFT JOIN LATERAL (
+                SELECT
+                  "id" "Id",
+                  "name" "Name",
+                  ${balance}
+                FROM "schema"."user" "user2"
+                WHERE "user2"."id" = "profile"."user_id"
+              ) "user2" ON true
+              WHERE "profile"."user_id" = "user"."id"
+            ) "profile" ON true
+            WHERE "user"."id" = $1
+            LIMIT 1
+          `,
+          [userId],
+        );
+
+        expect(await q).toEqual({
+          profile: {
+            user: {
+              Id: userId,
+              Name: 'Ann',
+              balance: kind === 'decimal' ? '1' : 1,
+            },
+          },
+        });
+      });
+
+      it('should select it in a query chained from the main table', async () => {
+        const q = local.user
+          .find(userId)
+          .chain('profile')
+          .select({ user: (q) => q.user.select('Name') });
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT row_to_json("user2".*) "user"
+            FROM "schema"."profile"
+            LEFT JOIN LATERAL (
+              SELECT "user2"."name" "Name"
+              FROM "schema"."user" "user2"
+              WHERE "user2"."id" = "profile"."user_id"
+            ) "user2" ON true
+            WHERE EXISTS (
+              SELECT 1
+              FROM "schema"."user"
+              WHERE "user"."id" = $1 AND "user"."id" = "profile"."user_id"
+            )
+          `,
+          [userId],
+        );
+
+        expect(await q).toEqual([{ user: { Name: 'Ann' } }]);
+      });
+
+      it('should order by its column', async () => {
+        const q = local.user
+          .chain('profile')
+          .select({ user: (q) => q.user.select('Name') })
+          .order({ 'user.Name': 'DESC' });
+
+        expectSql(
+          q.toSQL(),
+          `
+            SELECT row_to_json("user2".*) "user"
+            FROM "schema"."profile"
+            LEFT JOIN LATERAL (
+              SELECT "user2"."name" "Name"
+              FROM "schema"."user" "user2"
+              WHERE "user2"."id" = "profile"."user_id"
+            ) "user2" ON true
+            WHERE EXISTS (
+              SELECT 1
+              FROM "schema"."user"
+              WHERE "user"."id" = "profile"."user_id"
+            )
+            ORDER BY "user2"."Name" DESC
+          `,
+        );
+
+        expect(await q).toEqual([
+          { user: { Name: 'Bob' } },
+          { user: { Name: 'Ann' } },
+        ]);
+      });
+    },
+  );
+
+  it('should apply `selectSql` only once when selecting a single related record (#1131)', async () => {
+    const { defineTable } = createTableFactory({ schema: 'schema' });
+
+    const UserTable = defineTable('user', (t) => ({
+      Id: t.name('id').identity().primaryKey(),
+    })).relations((user) => ({
+      profile: user('Id').hasOne(() => ProfileTable('UserId')),
+    }));
+
+    const ProfileTable = defineTable('profile', (t) => ({
+      Id: t.name('id').identity().primaryKey(),
+      UserId: t.name('user_id').integer().nullable(),
+      Bio: t
+        .name('bio')
+        .text()
+        .nullable()
+        .selectSql((column) => sql`${column} || '!'`),
+      profile_key: t
+        .text()
+        .nullable()
+        .selectSql((column) =>
+          sql`length(${column})::decimal`.type((t) => t.decimal()),
+        ),
+    }));
+
+    const local = orchidORMWithAdapter(
+      { db: db.$qb },
+      { user: UserTable, profile: ProfileTable },
+    );
+
+    const UserId = await db.user.get('Id').create(UserData);
+    await db.profile.create({
+      ...ProfileData,
+      UserId,
+      Bio: 'bio',
+      ProfileKey: 'key',
+    });
+
+    const q = local.user.find(UserId).select({
+      profile: (q) =>
+        q.profile.select('Bio', { about: 'Bio', keyLength: 'profile_key' }),
+    });
+
+    expectSql(
+      q.toSQL(),
+      `
+        SELECT
+          CASE WHEN to_jsonb("profile") IS NULL THEN NULL
+          ELSE json_build_object(
+            'Bio', "profile"."Bio",
+            'about', "profile"."about",
+            'keyLength', "profile"."keyLength"::text
+          ) END "profile"
+        FROM "schema"."user"
+        LEFT JOIN LATERAL (
+          SELECT
+            ("profile"."bio" || '!') "Bio",
+            ("profile"."bio" || '!') "about",
+            (length("profile"."profile_key")::decimal) "keyLength"
+          FROM "schema"."profile"
+          WHERE "profile"."user_id" = "user"."id"
+        ) "profile" ON true
+        WHERE "user"."id" = $1
+        LIMIT 1
+      `,
+      [UserId],
+    );
+
+    expect(await q).toEqual({
+      profile: { Bio: 'bio!', about: 'bio!', keyLength: '3' },
+    });
+  });
+
   it('should select and order by relation count', () => {
     const q = db.user
       .select({

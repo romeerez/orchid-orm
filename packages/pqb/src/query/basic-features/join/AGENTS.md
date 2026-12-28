@@ -31,6 +31,18 @@ arguments and in the join callback, by its `selectShape`, not by the table
 shape. Cover it with a query whose `FROM` is replaced, such as a `fromSql`
 query built on a table with a renamed column.
 
+Derive the output columns of a `JOIN LATERAL` sub-query from its selection, not
+by its name or alias: an outer query can have the same name.
+
+Test it by nesting a relation back to the table of the main query and executing
+the SQL. Give that table a `decimal` or `selectSql` column: `row_to_json` can
+hide a wrong set of columns.
+
+A `JOIN LATERAL` sub-query outputs every column under a key, with `selectSql` and
+the SQL of computed columns applied. Outside of it, read the column by that key
+and never apply its SQL again. Test it with a `selectSql` that changes its own
+result when applied twice, and with a column selected under another key.
+
 Every condition that is joined with others by `AND` must be in parentheses when
 it has a top-level `OR`; otherwise one branch bypasses the other conditions, and
 `delete` or `updateFrom` changes unrelated records. A condition without `OR` or

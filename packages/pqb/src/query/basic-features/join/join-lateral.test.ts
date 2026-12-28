@@ -7,6 +7,8 @@ import {
   Message,
   MessageColumnsSql,
   MessageJsonBuildObject,
+  sql,
+  testDb,
   UserData,
   UserSelectAllWithTable,
   useTestDatabase,
@@ -130,6 +132,87 @@ describe('joinLateral', () => {
           updatedAt: expect.any(Date),
           createdAt: expect.any(Date),
         },
+      },
+    ]);
+  });
+
+  it('should include only the selected columns in the full record of a table joined to itself', async () => {
+    const Id = await db.user.get('Id').create(UserData);
+
+    const q = db.user
+      .joinLateral(db.user.as('other'), (q) =>
+        q.select('Name').on('Id', 'User.Id'),
+      )
+      .select('Id', { other: 'other.*' });
+
+    expectSql(
+      q.toSQL(),
+      `
+        SELECT "User"."id" "Id", row_to_json("other".*) "other"
+        FROM "schema"."user" "User"
+        JOIN LATERAL (
+          SELECT "other"."name" "Name"
+          FROM "schema"."user" "other"
+          WHERE "other"."id" = "User"."id"
+        ) "other" ON true
+      `,
+    );
+
+    const res = await q;
+
+    assertType<typeof res, { Id: number; other: { Name: string } }[]>();
+
+    expect(res).toEqual([{ Id, other: { Name: UserData.Name } }]);
+  });
+
+  it('should not compute aliased `selectSql` and computed columns again', async () => {
+    const User = testDb(
+      'user',
+      (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text().selectSql((column) => sql`${column} || '!'`),
+      }),
+      undefined,
+      {
+        schema: () => 'schema',
+        computed: (q) => ({
+          upper: sql`upper(${q.column('name')})`.type((t) => t.text()),
+        }),
+      },
+    );
+
+    await db.user.create({ ...UserData, Name: 'name' });
+
+    const q = User.joinLateral(User.as('other'), (q) =>
+      q.select({ marked: 'name', loud: 'user.upper' }).on('id', 'user.id'),
+    )
+      .select('other.marked', 'other.loud', { other: 'other.*' })
+      .where({ 'other.loud': 'NAME' })
+      .order('other.marked');
+
+    expectSql(
+      q.toSQL(),
+      `
+        SELECT "other"."marked", "other"."loud", row_to_json("other".*) "other"
+        FROM "schema"."user"
+        JOIN LATERAL (
+          SELECT
+            ("other"."name" || '!') "marked",
+            (upper("user"."name")) "loud"
+          FROM "schema"."user" "other"
+          WHERE "other"."id" = "user"."id"
+        ) "other" ON true
+        WHERE "other"."loud" = $1
+        ORDER BY "other"."marked" ASC
+      `,
+      ['NAME'],
+    );
+
+    expect(await q).toEqual([
+      {
+        marked: 'name!',
+        loud: 'NAME',
+        other: { marked: 'name!', loud: 'NAME' },
       },
     ]);
   });

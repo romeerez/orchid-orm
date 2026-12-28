@@ -50,6 +50,7 @@ import { SelectAsValue, SelectItem } from './select.sql';
 import { pushQueryValueImmutable, QueryData } from '../../query-data';
 import { ToSQLQuery } from '../../sql/to-sql';
 import { setSelectRelation } from '../../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.qb';
+import { getSelectedColumnData } from '../../sql/sql';
 import { _getSelectableColumn } from '../get/get.utils';
 import { parseValueArrayText } from '../get/value-array';
 
@@ -610,6 +611,7 @@ export const processSelectAsArg = <T extends SelectSelf>(
             q as unknown as Query,
             as,
           );
+          value.q.joinedForSelectShape = query.q.joinedShapes?.[key];
         }
       }
 
@@ -868,6 +870,40 @@ export const getShapeFromSelect = (
   return result;
 };
 
+// Describes a column that a sub-query has already selected under a key:
+// outside of the sub-query it is read by that key, and its SQL must not be applied again.
+const toSelectedColumn = (column: Column.Pick.Data): Column => {
+  const cloned = Object.create(column);
+  cloned.data = {
+    ...column.data,
+    // a column selected by an expression still has its name and `explicitSelect`
+    name: undefined,
+    explicitSelect: undefined,
+    // a computed column stores its SQL in `selectSql` as well
+    computed: undefined,
+    selectSql: undefined,
+    // `selectSql` can change the type of the value
+    jsonCast: getSelectedColumnData(column).data.jsonCast,
+  };
+  return cloned;
+};
+
+// Returns the shape of a query joined with `JOIN LATERAL`:
+// it outputs every column under a key, with SQL of the column applied.
+export const getLateralShape = (q: IsQuery): Column.QueryColumns => {
+  const shape = getShapeFromSelect(q, true);
+
+  for (const key in shape) {
+    // a selected column has no description when it is a value of raw SQL without a type
+    const column = shape[key] as unknown as Column.Pick.Data | undefined;
+    if (column?.data.selectSql || column?.data.computed) {
+      shape[key] = toSelectedColumn(column);
+    }
+  }
+
+  return shape;
+};
+
 // returns the shape of a query for reading it from outside:
 // a SQL computed column that the query outputs under a key is computed inside of the query,
 // outside it is a plain column that is read by that key
@@ -891,17 +927,7 @@ export const getOutputShape = (q: IsQuery): Column.QueryColumns => {
     // a selected column has no description when it is a value of raw SQL without a type
     const column = shape[key] as unknown as Column.Pick.Data | undefined;
     if (column?.data.computed && column !== unaliasedValue) {
-      const cloned = Object.create(column);
-      cloned.data = {
-        ...column.data,
-        // a column selected by an expression still has its name and `explicitSelect`
-        name: undefined,
-        explicitSelect: undefined,
-        // a computed column stores its SQL in `selectSql` as well
-        computed: undefined,
-        selectSql: undefined,
-      };
-      shape[key] = cloned;
+      shape[key] = toSelectedColumn(column);
     }
   }
 

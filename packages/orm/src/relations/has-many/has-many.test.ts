@@ -4,7 +4,6 @@ import {
   useTestORM,
   messageRowToJSON,
   messageJSONBuildObject,
-  userRowToJSON,
 } from '../../test-utils/orm.test-utils';
 import { orchidORMWithAdapter } from '../../orm-instance/orm-instance';
 import {
@@ -852,7 +851,7 @@ describe('hasMany', () => {
           LEFT JOIN LATERAL (
             SELECT json_agg(row_to_json(t.*)) "messages"
             FROM (
-              SELECT ${userRowToJSON('sender2')} "sender"
+              SELECT row_to_json("sender2".*) "sender"
               FROM "schema"."message" "messages"
               LEFT JOIN LATERAL (
                 SELECT COALESCE("messages2"."messages", '[]') "messages"
@@ -898,7 +897,7 @@ describe('hasMany', () => {
           LEFT JOIN LATERAL (
             SELECT json_agg(row_to_json(t.*)) "activeMessages"
             FROM (
-              SELECT ${userRowToJSON('activeSender2')} "activeSender"
+              SELECT row_to_json("activeSender2".*) "activeSender"
               FROM "schema"."message" "activeMessages"
               LEFT JOIN LATERAL (
                 SELECT COALESCE("activeMessages2"."activeMessages", '[]') "activeMessages"
