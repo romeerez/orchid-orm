@@ -1,4 +1,4 @@
-import { useTestORM, userRowToJSON } from '../../test-utils/orm.test-utils';
+import { useTestORM } from '../../test-utils/orm.test-utils';
 import { Query } from 'pqb';
 import { orchidORMWithAdapter } from '../../orm-instance/orm-instance';
 import {
@@ -587,7 +587,7 @@ describe('hasOne', () => {
             SELECT row_to_json("profile".*) "profile"
             FROM "schema"."user" "User"
             LEFT JOIN LATERAL (
-              SELECT ${userRowToJSON('user')} "user"
+              SELECT row_to_json("user".*) "user"
               FROM "schema"."profile"
               LEFT JOIN LATERAL (
                 SELECT row_to_json("profile2".*) "profile"
@@ -629,7 +629,7 @@ describe('hasOne', () => {
             SELECT row_to_json("activeProfile".*) "activeProfile"
             FROM "schema"."user" "activeUser"
             LEFT JOIN LATERAL (
-              SELECT ${userRowToJSON('activeUser2')} "activeUser"
+              SELECT row_to_json("activeUser2".*) "activeUser"
               FROM "schema"."profile" "activeProfile"
               LEFT JOIN LATERAL (
                 SELECT row_to_json("activeProfile2".*) "activeProfile"

@@ -174,6 +174,10 @@ export interface QueryData
   joinedComputeds?: { [K: string]: ComputedColumns | undefined };
   joined?: { [K: string]: Query };
   joinedForSelect?: string;
+  // Shape of the values selected by this relation query when it is joined for `select`.
+  // `joinedShapes` of the parent query can't be used for this:
+  // an outer query having the same name as the selected relation overrides the shape there.
+  joinedForSelectShape?: Column.QueryColumns;
   innerJoinLateral?: true;
   // to select values with `get` or aggregate them when they were joined inside `select`.
   // joined table name is implicit in such a case.

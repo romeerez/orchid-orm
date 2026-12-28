@@ -6,7 +6,7 @@ import {
   QuerySelectable,
   SelectableFromShape,
 } from '../../query';
-import { Column, setColumnData } from '../../../columns/column';
+import { Column } from '../../../columns/column';
 import { ColumnsShape } from '../../../columns';
 import {
   PickQuerySelectableResultRelationsWithDataReturnType,
@@ -51,7 +51,7 @@ import {
 } from '../../query-columns/query-column-parsers';
 import { preprocessJoinArg, processJoinArgs } from './process-join-args';
 import { getIsJoinSubQuery } from '../../sql/get-is-join-sub-query';
-import { getShapeFromSelect } from '../select/select.utils';
+import { getLateralShape, getShapeFromSelect } from '../select/select.utils';
 import { WithDataItem } from '../cte/cte.sql';
 import {
   isRelationQuery,
@@ -870,25 +870,12 @@ export const _joinLateral = (
     setObjectValueImmutable(joinQuery.q, 'joinedShapes', joinedAs, parentShape);
   }
 
-  const joinedShapeMayHaveNames =
-    (joinQuery.table && joinQuery.q.joinedShapes?.[joinQuery.table]) ||
-    joinQuery.q.joinedShapes?.[joinAs];
-
-  // unname joined shape columns because the columns are aliased inside JOIN LATERAL
-  let joinedShape: Column.QueryColumns | undefined;
-  if (joinedShapeMayHaveNames) {
-    joinedShape = {};
-    for (const key in joinedShapeMayHaveNames) {
-      const column = joinedShapeMayHaveNames[key];
-      joinedShape[key] = column.data.name
-        ? setColumnData(column as never, 'name', undefined as never)
-        : column;
-    }
-  }
-
-  const shape = joinedShape || getShapeFromSelect(joinQuery, true);
-
-  setObjectValueImmutable(query.q, 'joinedShapes', joinAs, shape);
+  setObjectValueImmutable(
+    query.q,
+    'joinedShapes',
+    joinAs,
+    getLateralShape(joinQuery),
+  );
 
   if (joinValue) {
     setObjectValueImmutable(query.q, 'valuesJoinedAs', joinAs, joinValueAs);
