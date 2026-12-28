@@ -52,7 +52,7 @@ import {
 import { PickQueryReturnType } from '../pick-query-types';
 import {
   AsyncState,
-  setCurrentDefaultSchema,
+  buildSqlWithDefaultSchema,
 } from '../basic-features/storage/storage';
 import {
   checkIfNeedResultAllForMutativeQueriesSelectRelations,
@@ -390,7 +390,9 @@ const then = async (
   let logData: unknown | undefined;
   let startingSavepoint: ThenSavepointState | undefined;
   const log = state?.log ?? query.log;
-  setCurrentDefaultSchema(state?.schema);
+  // Get it before the hooks: the function can return another schema after them.
+  const schema =
+    typeof state?.schema === 'function' ? state.schema() : state?.schema;
 
   // save error to a local variable before async operations
   const localError = queryError;
@@ -404,7 +406,9 @@ const then = async (
       await Promise.all(callBeforeHooks(q, beforeHooks, hookSets));
     }
 
-    const localSql = (sql = toSqlWithHookSets(q, hookSets));
+    const localSql = (sql = buildSqlWithDefaultSchema(schema, () =>
+      toSqlWithHookSets(q, hookSets),
+    ));
     // The next run of an empty update can remove `count(*)` from the query before this result is handled.
     const resultQuery = query.select === countSelect ? _clone(q) : q;
 

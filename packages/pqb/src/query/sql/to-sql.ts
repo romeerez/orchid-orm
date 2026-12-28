@@ -40,7 +40,7 @@ import { HasCteHooks, TableHook } from '../basic-features/select/hook-select';
 import { isExpression } from '../expressions/expression';
 import { pushUnionSql } from '../basic-features/union/union.sql';
 import { pushForSql } from '../basic-features/for/for.sql';
-import { setCurrentDefaultSchema } from '../basic-features/storage/storage';
+import { buildSqlWithDefaultSchema } from '../basic-features/storage/storage';
 import { MutativeQueriesSelectRelationsSqlState } from '../internal-features/mutative-queries-select-relation/mutative-queries-select-relations.sql';
 import { emptyArray } from '../../utils';
 import { isQueryNoneUpsert } from '../extra-features/none/none';
@@ -146,6 +146,16 @@ export const toSql: ToSql = (
   calledByThen,
   dontAddTableHook,
 ) => {
+  // `then` sets the default schema on its own.
+  // Compare with `true`, because `toSQL` can be called with an object.
+  if (!topCtx && calledByThen !== true) {
+    return buildSqlWithDefaultSchema(
+      table.internal.asyncStorage.getStore()?.schema,
+      () =>
+        toSql(table, type, topCtx, isSubSql, cteName, true, dontAddTableHook),
+    );
+  }
+
   const query = table.q;
   const sql: string[] = [];
   const values = topCtx?.values || [];
@@ -167,9 +177,6 @@ export const toSql: ToSql = (
     if (type) topCtx.hasNonSelect = true;
   } else {
     ctx.topCtx = ctx as TopToSqlCtx;
-    if (!calledByThen) {
-      setCurrentDefaultSchema(table.internal.asyncStorage.getStore()?.schema);
-    }
   }
 
   ctesToSql(ctx, query.with);

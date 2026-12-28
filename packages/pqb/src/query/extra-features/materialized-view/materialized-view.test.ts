@@ -49,6 +49,27 @@ describe('materialized view query', () => {
     query.mockRestore();
   });
 
+  it('uses the default schema of the current scope', async () => {
+    const query = jest
+      .spyOn(viewWithoutSchema.q.adapter, 'query')
+      .mockResolvedValue({ rowCount: 0, rows: [], fields: [] });
+
+    // sets another default schema before the refresh
+    await testDb.withOptions({ schema: 'previous' }, async () =>
+      viewWithoutSchema.toSQL(),
+    );
+    await testDb.withOptions({ schema: 'current' }, () =>
+      refreshMaterializedView(viewWithoutSchema),
+    );
+
+    expect(query).toHaveBeenCalledWith(
+      'REFRESH MATERIALIZED VIEW "current"."materialized_view"',
+      [],
+    );
+
+    query.mockRestore();
+  });
+
   it('executes refresh SQL and accepts only materialized queries', async () => {
     assertType<typeof view.__materialized, true>();
     const expectMaterialized = <T extends Query.MaterializedQuery>(query: T) =>
