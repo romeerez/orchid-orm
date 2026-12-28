@@ -96,6 +96,119 @@ export const setSqlCtxSelectList = (
   }
 };
 
+/**
+ * Calls `visit` for every column that hooks and runtime computed columns need,
+ * with the `name` that it has in SQL: a free one, such as `column2`, if the name
+ * is already taken.
+ * `reuse` is set when an item that is already in SELECT is used for it.
+ *
+ * It doesn't render SQL. The outer SELECT needs the names before its joins are
+ * rendered, and must not run `selectSql` or `onAs`.
+ */
+export const forEachHookSelect = (
+  table: ToSQLQuery,
+  query: {
+    select?: SelectItem[];
+    selectAllShape?: RecordUnknown;
+    selectedComputeds?: QueryData['selectedComputeds'];
+  },
+  quotedAs: string | undefined,
+  hookSelect: HookSelect,
+  visit: (
+    column: string,
+    item: HookSelectValue,
+    columnName: string,
+    name: string,
+    reuse?: 'column' | 'alias',
+  ) => void,
+) => {
+  let selected: RecordUnknown | undefined;
+  let selectedAs: RecordString | undefined;
+  if (query.select) {
+    for (const item of query.select) {
+      if (typeof item === 'string') {
+        selected ??= {};
+        selectedAs ??= {};
+        if (item === '*') {
+          for (const key in query.selectAllShape) {
+            selected[key] = quotedAs;
+            selectedAs[key] = key;
+          }
+        } else {
+          const index = item.indexOf('.');
+          if (index === -1) {
+            selected[item] = quotedAs;
+            selectedAs[item] = item;
+          } else {
+            const tableName = item.slice(0, index);
+            const key = item.slice(index + 1);
+            const as = key === '*' ? tableName : key;
+            // A whole record takes the name, but isn't a column.
+            selected[as] = key === '*' || `"${tableName}"`;
+            selectedAs[as] = as;
+          }
+        }
+      } else if (item && 'selectAs' in item) {
+        for (const as in item.selectAs) {
+          (selected ??= {})[as] = true;
+          const value = item.selectAs[as];
+          if (typeof value === 'string' && value) {
+            (selectedAs ??= {})[value] = as;
+          }
+        }
+      } else if (
+        item instanceof SelectItemExpression &&
+        typeof item.item === 'string' &&
+        item.item !== '*'
+      ) {
+        const i = item.item.indexOf('.');
+        if (i === -1 || item.item.slice(0, i) === table.table) {
+          const key = item.item.slice(i + 1);
+          if (key) {
+            const column = (item.q as QueryData).selectShape[key];
+            (selectedAs ??= {})[key] = column?.data.name || key;
+          }
+        }
+      }
+    }
+  }
+
+  let takenNames: RecordUnknown | undefined;
+  for (const column of hookSelect.keys()) {
+    const item = hookSelect.get(column) as HookSelectValue;
+    const { select } = item;
+    const index = typeof select === 'string' ? select.indexOf('.') : -1;
+    const columnName =
+      typeof select === 'string' ? select.slice(index + 1) : column;
+    const quotedTable =
+      typeof select === 'string'
+        ? index === -1
+          ? quotedAs
+          : `"${select.slice(0, index)}"`
+        : undefined;
+    const selectedTable = selected?.[columnName];
+    if (selectedTable && selectedTable === quotedTable) {
+      visit(column, item, columnName, columnName, 'column');
+    } else if (selectedTable) {
+      takenNames ??= {
+        ...selected,
+        ...query.selectedComputeds,
+        ...Object.fromEntries(hookSelect),
+      };
+      visit(column, item, columnName, setFreeAlias(takenNames, column, true));
+    } else {
+      const as = selectedAs?.[columnName];
+      visit(
+        column,
+        item,
+        columnName,
+        as || columnName,
+        as ? 'alias' : undefined,
+      );
+    }
+  }
+};
+
 export const selectToSqlList = (
   ctx: ToSQLCtx,
   table: ToSQLQuery,
@@ -119,10 +232,20 @@ export const selectToSqlList = (
   jsonList?: { [K: string]: Column.Pick.Data | undefined },
   delayedRelationSelect?: MutativeQueriesSelectRelationsSqlState,
 ): string[] => {
-  let selected: RecordUnknown | undefined;
-  let selectedAs: RecordString | undefined;
-
   let list: string[] = [];
+
+  // Restore the outer query after json renders a nested SELECT list.
+  const { selectOf, keepRecordDeps } = ctx;
+  // The JSON wrapper renders its source with the same ctx.q. Only the
+  // shared join's own SELECT can omit different keys for each value.
+  // An expression in `where` has its own `query`: the value isn't returned, so
+  // keep the original record.
+  const owner =
+    query !== table.q || (keepRecordDeps && keepRecordDeps !== table.q)
+      ? undefined
+      : table.q;
+  const sharedBy = owner?.sharedBy;
+  ctx.selectOf = owner;
 
   ctx.selectedCount = 0;
   ctx.selectedAllOf = undefined;
@@ -132,15 +255,6 @@ export const selectToSqlList = (
       if (typeof item === 'string') {
         let sql;
         if (item === '*') {
-          if (hookSelect) {
-            selected ??= {};
-            selectedAs ??= {};
-            for (const key in query.selectAllShape) {
-              selected[key] = quotedAs;
-              selectedAs[key] = key;
-            }
-          }
-
           sql = internalSelectAllSql(ctx, query, quotedAs, jsonList).join(', ');
         } else {
           ctx.selectedCount++;
@@ -150,12 +264,6 @@ export const selectToSqlList = (
             const tableName = item.slice(0, index);
             const key = item.slice(index + 1);
             const as = key === '*' ? tableName : key;
-
-            if (hookSelect) {
-              // `table.*` is a record: it takes the name, but it isn't a column
-              (selected ??= {})[as] = key === '*' || `"${tableName}"`;
-              (selectedAs ??= {})[as] = as;
-            }
 
             sql = tableColumnToSql(
               ctx,
@@ -169,11 +277,6 @@ export const selectToSqlList = (
               jsonList,
             );
           } else {
-            if (hookSelect) {
-              (selected ??= {})[item] = quotedAs;
-              (selectedAs ??= {})[item] = item;
-            }
-
             sql = simpleColumnToSQL(
               ctx,
               query,
@@ -197,10 +300,7 @@ export const selectToSqlList = (
           };
           for (const as in obj) {
             ctx.selectedCount++;
-
-            if (hookSelect) {
-              (selected ??= {})[as] = true;
-            }
+            if (sharedBy) ctx.selectOf = as in sharedBy ? sharedBy[as] : owner;
 
             const value = obj[as];
             if (typeof value === 'object') {
@@ -244,10 +344,6 @@ export const selectToSqlList = (
                 }
               }
             } else if (value) {
-              if (hookSelect) {
-                (selectedAs ??= {})[value as string] = as;
-              }
-
               list.push(
                 columnToSql(
                   ctx,
@@ -272,29 +368,6 @@ export const selectToSqlList = (
             sql = `array[${sql}]`;
           }
 
-          // `get` column
-          if (
-            hookSelect &&
-            item instanceof SelectItemExpression &&
-            typeof item.item === 'string' &&
-            item.item !== '*'
-          ) {
-            const i = item.item.indexOf('.');
-            let key: string | undefined;
-            if (i !== -1) {
-              if (item.item.slice(0, i) === table.table) {
-                key = item.item.slice(i + 1);
-              }
-            } else {
-              key = item.item;
-            }
-
-            if (key) {
-              const column = (item.q as QueryData).selectShape[key];
-              (selectedAs ??= {})[key] = column?.data.name || key;
-            }
-          }
-
           list.push(ctx.aliasValue ? `${sql} ${quotedAs}` : sql);
           aliases?.push('');
         }
@@ -303,103 +376,85 @@ export const selectToSqlList = (
   }
 
   if (hookSelect) {
-    let takenNames: RecordUnknown | undefined;
-    for (const column of hookSelect.keys()) {
-      const item = hookSelect.get(column) as HookSelectValue;
-      const { select } = item;
-      let selectQuotedAs;
-      let quotedTable;
-      let columnName;
-      let col;
+    forEachHookSelect(
+      table,
+      query,
+      quotedAs,
+      hookSelect,
+      (column, item, columnName, name, reuse) => {
+        if (reuse) {
+          if (reuse === 'column') {
+            if (!isSubSql) hookSelect.delete(column);
+          } else {
+            item.as = name;
+            item.temp = columnName;
+          }
+          item.onAs?.forEach((fn) => fn(name));
+          return;
+        }
 
-      if (typeof select === 'string') {
-        const index = select.indexOf('.');
-        if (index !== -1) {
-          const tableName = select.slice(0, index);
-          quotedTable = `"${tableName}"`;
-          columnName = select.slice(index + 1);
-          col = table.q.joinedShapes?.[tableName]?.[columnName] as
-            | Column
-            | undefined;
+        const { select } = item;
+        let selectQuotedAs;
+        let col;
+        if (typeof select === 'string') {
+          const index = select.indexOf('.');
+          if (index !== -1) {
+            col = table.q.joinedShapes?.[select.slice(0, index)]?.[
+              columnName
+            ] as Column | undefined;
+          } else {
+            selectQuotedAs = quotedAs;
+            col = table.shape[select] as Column | undefined;
+          }
+        }
+
+        // must go after the checks above: `selectSql` can add values to the query
+        let sql =
+          typeof select === 'string'
+            ? columnToSql(
+                ctx,
+                table.q,
+                table.shape,
+                select,
+                selectQuotedAs,
+                true,
+                undefined,
+                undefined,
+                undefined,
+                true,
+              )
+            : select.sql;
+
+        if (name !== columnName) {
+          item.as = name;
+          item.temp = name;
+          sql += ` ${quoteIdentifier(name)}`;
+          item.onAs?.forEach((fn) => fn(name));
         } else {
-          selectQuotedAs = quotedTable = quotedAs;
-          columnName = select;
-          col = table.shape[select] as Column | undefined;
+          if (
+            col?.data.name ||
+            col?.data.selectSql ||
+            typeof select === 'object'
+          ) {
+            sql += ` ${quoteIdentifier(columnName)}`;
+          }
+          item.temp = columnName;
+          item.onAs?.forEach((fn) => fn(column));
         }
-      } else {
-        columnName = column;
-      }
 
-      const selectedTable = selected?.[columnName];
-      if (selectedTable && selectedTable === quotedTable) {
-        if (!isSubSql) {
-          hookSelect.delete(column);
-        }
-        item.onAs?.forEach((fn) => fn(columnName));
-        continue;
-      }
+        if (jsonList) jsonList[name] = col;
 
-      const as = !selectedTable && selectedAs?.[columnName];
-      if (as) {
-        item.as = as;
-        item.temp = columnName;
-        item.onAs?.forEach((fn) => fn(as));
-        continue;
-      }
-
-      // must go after the checks above: `selectSql` can add values to the query
-      let sql =
-        typeof select === 'string'
-          ? columnToSql(
-              ctx,
-              table.q,
-              table.shape,
-              select,
-              selectQuotedAs,
-              true,
-              undefined,
-              undefined,
-              undefined,
-              true,
-            )
-          : select.sql;
-
-      let name = columnName;
-      if (selectedTable) {
-        takenNames ??= {
-          ...selected,
-          ...query.selectedComputeds,
-          ...Object.fromEntries(hookSelect),
-        };
-        name = setFreeAlias(takenNames, column, true);
-
-        item.as = name;
-        item.temp = name;
-        sql += ` ${quoteIdentifier(name)}`;
-        item.onAs?.forEach((fn) => fn(name));
-      } else {
-        if (
-          col?.data.name ||
-          col?.data.selectSql ||
-          typeof select === 'object'
-        ) {
-          sql += ` ${quoteIdentifier(columnName)}`;
-        }
-        item.temp = columnName;
-        item.onAs?.forEach((fn) => fn(column));
-      }
-
-      if (jsonList) jsonList[name] = col;
-
-      ctx.selectedCount++;
-      list.push(sql);
-    }
+        ctx.selectedCount++;
+        list.push(sql);
+      },
+    );
   }
 
   if (!list.length && !query.select && query.returnType !== 'void') {
     list = internalSelectAllSql(ctx, query, quotedAs, jsonList);
   }
 
+  ctx.selectOf = selectOf;
   return list;
 };
 

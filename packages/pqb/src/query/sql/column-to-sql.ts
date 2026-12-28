@@ -6,6 +6,7 @@ import { ColumnsParsers } from '../query-columns/query-column-parsers';
 import { _getQueryAliasOrName } from '../basic-features/as/as';
 import { Expression, SelectableOrExpression } from '../expressions/expression';
 import { getSelectedColumnData, makeRowToJson } from './sql';
+import { getJoinedRecordDeps } from '../basic-features/select/record-deps';
 import { SelectItem } from '../basic-features/select/select.sql';
 
 // Takes a column name without a dot and the optional column object.
@@ -159,7 +160,14 @@ export const tableColumnToSql = (
     const shape = queryData.joinedShapes?.[table];
     if (shape) {
       sql = select
-        ? makeRowToJson(ctx, table, shape as never, true)
+        ? makeRowToJson(
+            ctx,
+            table,
+            shape as never,
+            true,
+            undefined,
+            getJoinedRecordDeps(ctx, table),
+          )
         : `${quoteIdentifier(table)}.*`;
     } else {
       sql = `${quoteIdentifier(table)}.${quoteIdentifier(key)}`;

@@ -315,6 +315,15 @@ export interface QueryData
   only?: boolean;
   join?: JoinItem[];
   joinValueDedup?: Map<string, JoinValueDedupItem[]>;
+  // After clear('join'), merge can take the lookup without its joins.
+  detachedJoinValues?: true;
+  // Is set only while rendering the SQL to compare for `joinValueDedup`:
+  // the SQL must not depend on which columns are dependencies.
+  keepRecordDeps?: boolean;
+  // When other queries share this JOIN LATERAL, by `joinValueDedup`:
+  // the queries that the values were selected from, by the name of the value.
+  // A repeated name has an explicit `undefined`. A missing key uses the first query.
+  sharedBy?: { [K: string]: QueryData | undefined };
   group?: (string | Expression)[];
   having?: HavingItem[];
   window?: WindowItem[];

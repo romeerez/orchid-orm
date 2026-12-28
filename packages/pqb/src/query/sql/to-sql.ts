@@ -51,6 +51,11 @@ interface ToSqlOptionsInternal {
   aliasValue?: true;
   // for insert batching logic: skip a batch check when is inside a WITH subquery
   skipBatchCheck?: true;
+  // Joins with the same name are valid only when their SQL is the same: it must
+  // not depend on which columns are dependencies, so records inside keep them.
+  // For a join shared by several queries it's the data of the joined query:
+  // everything inside is common, except for its own SELECT list.
+  keepRecordDeps?: boolean | QueryData;
   selectedCount?: number;
   selectList?: string[];
 }
@@ -78,6 +83,8 @@ export interface ToSQLCtx extends ToSqlOptionsInternal, ToSqlValues {
   q: QueryData;
   sql: string[];
   selectedCount: number;
+  // The query whose SELECT list is being rendered. A get expression retains the query data from when it was created.
+  selectOf?: QueryData;
   // the query selects `*`: its columns aren't in `selectedCount`, they are counted only when needed
   selectedAllOf?: SelectedAllOf;
   cteName?: string;
@@ -150,6 +157,7 @@ export const toSql: ToSql = (
     values,
     aliasValue: topCtx?.aliasValue,
     skipBatchCheck: topCtx?.skipBatchCheck,
+    keepRecordDeps: topCtx?.keepRecordDeps || query.keepRecordDeps,
     hasNonSelect: topCtx?.hasNonSelect,
     selectedCount: 0,
     cteName,

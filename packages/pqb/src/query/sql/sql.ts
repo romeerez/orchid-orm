@@ -165,6 +165,7 @@ export const buildJsonObjectSql = (pairs: string[]): string => {
   )}) t)`;
 };
 
+/** Returns SQL of a JSON record of the `table`. */
 export const makeRowToJson = (
   ctx: ToSQLCtx,
   table: string,
@@ -172,12 +173,18 @@ export const makeRowToJson = (
   isTableShape: boolean,
   // the values are already selected, with `selectSql` applied
   isSelected?: boolean,
+  // names of columns to remove from the record
+  deps?: string[],
 ): string => {
   let isSimple = true;
   const list: string[] = [];
+  let hidden: string[] | undefined;
 
   for (const key in shape) {
     const column = shape[key];
+    // A computed column of a different table can have a dependency
+    // missing from the callback's shape.
+    if (!column && deps) continue;
     if (!isSelected && column.data.explicitSelect) {
       // Table rows contain columns excluded from the default selection.
       if (isTableShape) isSimple = false;
@@ -195,11 +202,16 @@ export const makeRowToJson = (
       isSimple = false;
     }
 
+    const name = (isTableShape && column.data.name) || key;
     const value = selectSql
       ? selectSql.toSQL(ctx, `"${table}"`)
-      : `"${table}".${quoteIdentifier(
-          (isTableShape && column.data.name) || key,
-        )}`;
+      : `"${table}".${quoteIdentifier(name)}`;
+
+    // Another column can have the key of a dependency, and `selectSql` can
+    // read anything. Remove only a value that is the dependency itself.
+    if (!selectSql && name === key && deps?.includes(key)) {
+      (hidden ??= []).push(key);
+    }
 
     list.push(
       `${escapeString(key)}, ${value}${
@@ -208,11 +220,57 @@ export const makeRowToJson = (
     );
   }
 
-  return isSimple
-    ? `row_to_json("${table}".*)`
-    : `CASE WHEN to_jsonb("${table}") IS NULL THEN NULL ELSE ` +
-        buildJsonObjectSql(list) +
-        ' END';
+  // Keep the entire original expression. Even omitting a pair here can
+  // hide a missing column error and return a renamed dependency instead.
+  if (isSimple) {
+    const row = `row_to_json("${table}".*)`;
+    return deps?.length ? omitRecordDeps(row, deps, 'row_to_json', true) : row;
+  }
+
+  const object = buildJsonObjectSql(list);
+  const record = hidden
+    ? omitRecordDeps(
+        object,
+        hidden,
+        list.length > maxJsonPairs ? 'json_object_agg' : 'json_build_object',
+      )
+    : object;
+  return `CASE WHEN to_jsonb("${table}") IS NULL THEN NULL ELSE ${record} END`;
+};
+
+/**
+ * Returns SQL that removes the keys `deps` from the JSON object `row`.
+ *
+ * @param name - name of the result. PostgreSQL names a value without an alias by its function, so it's the function that builds the original record.
+ * @param checkKeys - return the original `row` if any of the keys isn't in it exactly once
+ */
+const omitRecordDeps = (
+  row: string,
+  deps: string[],
+  name: string,
+  checkKeys?: boolean,
+) => {
+  // json_each rejects NUL and unpaired surrogates in valid json. Encode
+  // their backslashes (and the escape itself) until the object is rebuilt.
+  // Leave the other control escapes alone: they can occur in key names.
+  const input = String.raw`regexp_replace(${row}::text, E'\\\\u(?=0000|005C|[dD])', E'\\\\u005Cu', 'g')`;
+  const keys = deps.map((key) =>
+    escapeString(key.replace(/\\u(?=0000|005C|[dD])/g, '\\u005Cu')),
+  );
+
+  const visible = `json_object_agg(key, value ORDER BY ordinality) FILTER (WHERE key COLLATE "C" NOT IN (${keys.join(', ')}))`;
+  const aggregate = String.raw`SELECT replace(COALESCE(${visible}, '{}')::text, E'\\u005Cu', E'\\u')::json AS ${name} FROM json_each(${input}::json) WITH ORDINALITY`;
+
+  // json_build_object uses distinct, literal keys and has its own null check.
+  if (!checkKeys) return `(${aggregate})`;
+
+  // On a whole row a star or a truncated alias can duplicate a key.
+  // Fall back to the original row, including NULL on an unmatched LEFT JOIN.
+  // It must be outside of the aggregate: the table can be named json_each.
+  const unique = keys
+    .map((key) => `count(*) FILTER (WHERE key COLLATE "C" = ${key}) = 1`)
+    .join(' AND ');
+  return `(SELECT COALESCE((${aggregate} HAVING ${unique}), ${row}) AS ${name})`;
 };
 
 export const getSelectedColumnData = (
