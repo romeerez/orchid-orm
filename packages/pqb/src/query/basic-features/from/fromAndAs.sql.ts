@@ -100,7 +100,9 @@ const fromToSql = (
       fromQuery = from;
     }
   } else {
-    sql = quoteFromWithSchema(getQuerySchema(query), from);
+    // String sources in an array are CTE aliases in the current query.
+    const schema = Array.isArray(data.from) ? undefined : getQuerySchema(query);
+    sql = quoteFromWithSchema(schema, from);
   }
 
   return (only === undefined ? data.only : only) ? `ONLY ${sql}` : sql;
