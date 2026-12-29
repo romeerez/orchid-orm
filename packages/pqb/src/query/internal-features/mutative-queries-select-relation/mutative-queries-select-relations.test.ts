@@ -101,6 +101,18 @@ describe('mutative queries select relations', () => {
       expect(all).toEqual([{ Title: ChatData.Title }]);
     });
 
+    it('should work in create when the record does not match the conditions', async () => {
+      const res = await db.user
+        .where({ Name: 'default name' })
+        .select('Name', { profile: (q) => q.profile.select('Bio') })
+        .create({ ...UserData, profile: { create: ProfileData } });
+
+      expect(res).toEqual({
+        Name: UserData.Name,
+        profile: { Bio: ProfileData.Bio },
+      });
+    });
+
     it('should wrap queries in a transaction', async () => {
       // ignore the test transaction once
       const getStore = jest.spyOn(db.$qb.internal.asyncStorage, 'getStore');
@@ -225,6 +237,147 @@ describe('mutative queries select relations', () => {
 
       const all = await db.chat.select('Title');
       expect(all).toEqual([{ Title: 'new title' }]);
+    });
+
+    it('should work when updated records stop matching the conditions (#1088)', async () => {
+      const [id1, id2] = await db.user.pluck('Id').createMany([
+        { ...UserData, Name: 'first', profile: { create: { Bio: 'bio 1' } } },
+        { ...UserData, Name: 'second', profile: { create: { Bio: 'bio 2' } } },
+        { ...UserData, Name: 'third', profile: { create: { Bio: 'bio 3' } } },
+      ]);
+
+      const res = await db.user
+        .where({ Name: 'first' })
+        .orWhere({ Name: 'second' })
+        .select('Id', { profile: (q) => q.profile.select('Bio') })
+        .update({ Name: 'new name' });
+
+      expect(res.sort((a, b) => a.Id - b.Id)).toEqual([
+        { Id: id1, profile: { Bio: 'bio 1' } },
+        { Id: id2, profile: { Bio: 'bio 2' } },
+      ]);
+    });
+
+    it('should work when an updated record stops matching the default scope', async () => {
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        userId: t.integer(),
+      }));
+
+      const UserTable = defineTable('user', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        password: t.text(),
+        active: t.boolean(),
+      }))
+        .relations((user) => ({
+          profile: user('id').hasOne(() => ProfileTable('userId')),
+        }))
+        .scopes({ default: (q) => q.where({ active: true }) });
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const { id } = await local.user.create({
+        name: 'name',
+        password: 'password',
+        active: true,
+        profile: { create: {} },
+      });
+
+      const res = await local.user
+        .find(id)
+        .select({ profile: (q) => q.profile.select('userId') })
+        .update({ active: false });
+
+      expect(res).toEqual({ profile: { userId: id } });
+    });
+
+    it('should run a write in the conditions once (#1088)', async () => {
+      await db.user.create({ ...UserData, profile: { create: ProfileData } });
+
+      const write = {
+        Name: () =>
+          db.chat.get('Title').create({ ...ChatData, Title: UserData.Name }),
+      };
+
+      for (const q of [
+        db.user.where(write),
+        db.user.where({ Name: 'other' }).orWhere(write),
+      ]) {
+        await db.chat.all().delete();
+
+        const res = await q
+          .select({ profile: (q) => q.profile.select('Bio') })
+          .update({ Active: true });
+
+        expect(res).toEqual([{ profile: { Bio: ProfileData.Bio } }]);
+        expect(await db.chat.count()).toBe(1);
+      }
+    });
+
+    describe('composite primary key', () => {
+      const ProfileTable = defineTable('profile', (t) => ({
+        id: t.identity().primaryKey(),
+        groupId: t.name('user_id_no_fkey').integer(),
+      }));
+
+      const UserTable = defineTable('user', (t) => ({
+        name: t.text(),
+        code: t.name('user_key').text(),
+        groupId: t.name('age').integer(),
+        password: t.text(),
+      }))
+        .primaryKey(['name', 'code'])
+        .relations((user) => ({
+          profile: user('groupId').belongsTo(() => ProfileTable('groupId')),
+        }));
+
+      const local = orchidORMWithAdapter(
+        { db: db.$qb, schema: () => 'schema' },
+        { user: UserTable, profile: ProfileTable },
+      );
+
+      const update = (where: { groupId?: number; code?: string }) =>
+        local.user
+          .where(where)
+          .select('name', {
+            profile: (q) => q.profile.select('groupId').take(),
+          })
+          .update({ password: 'new password' });
+
+      beforeEach(async () => {
+        await local.profile.insert({ groupId: 1 });
+        await local.user.insertMany([
+          { name: 'a', code: 'b', groupId: 1, password: 'password' },
+          { name: 'c', code: 'd', groupId: 1, password: 'password' },
+          // Loading this record would throw because it has no profile.
+          { name: 'a', code: 'd', groupId: 2, password: 'password' },
+        ]);
+      });
+
+      it('should load a relation only for the updated record', async () => {
+        const res = await update({ code: 'b' });
+
+        expect(res).toEqual([{ name: 'a', profile: { groupId: 1 } }]);
+      });
+
+      it('should load relations only for updated records', async () => {
+        const res = await update({ groupId: 1 });
+
+        expect(res.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+          { name: 'a', profile: { groupId: 1 } },
+          { name: 'c', profile: { groupId: 1 } },
+        ]);
+      });
+
+      it('should not load relations when no records are updated', async () => {
+        const res = await update({ groupId: 3 });
+
+        expect(res).toEqual([]);
+      });
     });
   });
 
@@ -432,6 +585,24 @@ describe('mutative queries select relations', () => {
 
       const all = await db.chat.select('Title');
       expect(all).toEqual([{ Title: ChatData.Title }]);
+    });
+
+    it('should work in upsert when the updated record stops matching the conditions', async () => {
+      const { Id } = await db.user.create({
+        ...UserData,
+        profile: { create: ProfileData },
+      });
+
+      const res = await db.user
+        .find(Id)
+        .where({ Name: UserData.Name })
+        .select('Name', { profile: (q) => q.profile.select('Bio') })
+        .upsert({ update: { Name: 'new name' }, create: UserData });
+
+      expect(res).toEqual({
+        Name: 'new name',
+        profile: { Bio: ProfileData.Bio },
+      });
     });
   });
 
