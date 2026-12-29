@@ -6,13 +6,11 @@ import {
 } from './mutative-queries-select-relations.sql';
 import { _clone } from '../../basic-features/clone/clone';
 import { requirePrimaryKeys } from '../../query-columns/primary-keys';
-import { _unscope } from '../../extra-features/scope/scope';
 import { RecordUnknown, setFreeAlias } from '../../../utils';
 import { SelectAsValue } from '../../basic-features/select/select.sql';
 import { HookSet } from '../../extra-features/hooks/hook-sets';
 import { isSubQueryBeforeHook } from '../sub-query/sub-query-for-sql';
 import { maybeWrappedThen, ThenSavepointState } from '../../then/then';
-import { pushQueryValueImmutable } from '../../query-data';
 import { setParserToQuery } from '../../query-columns/query-column-parsers';
 
 export const checkIfNeedResultAllForMutativeQueriesSelectRelations = (
@@ -58,7 +56,7 @@ export const loadRelations = async (
     'Cannot select a relation of a table that has no primary keys',
   );
   // clone the mutating query, because it can run again
-  const selectQuery = _unscope(_clone(q), 'nonDeleted');
+  const selectQuery = _clone(q);
   // type = undefined makes it a select query
   selectQuery.q.type = undefined;
   // returnType = undefined: need to select full objects for this relations loading logic to work,
@@ -76,13 +74,21 @@ export const loadRelations = async (
   // hook select renames would swap a relation loaded under a primary key name with that key
   selectQuery.q.hookSelect = undefined;
 
-  const matchSourceTableIds: RecordUnknown = {};
-  for (const pkey of primaryKeys) {
-    matchSourceTableIds[pkey] = {
-      in: (result as RecordUnknown[]).map((row) => row[pkey]),
-    };
+  // Find the records only by primary keys. After the mutation, they may not match the conditions of the query,
+  // and sub-queries in the conditions can be mutative.
+  selectQuery.q.and = selectQuery.q.or = selectQuery.q.scopes = undefined;
+  const records = result as RecordUnknown[];
+  if (primaryKeys.length > 1 && records.length > 1) {
+    // `IN` for each key would also find records with other combinations of the keys,
+    // and `IN` for all keys exceeds the stack depth limit of the database on thousands of records.
+    selectQuery.q.or = records.map((row) =>
+      primaryKeys.map((key) => ({ [key]: { in: [row[key]] } })),
+    );
+  } else {
+    selectQuery.q.and = primaryKeys.map((key) => ({
+      [key]: { in: records.map((row) => row[key]) },
+    }));
   }
-  pushQueryValueImmutable(selectQuery, 'and', matchSourceTableIds);
 
   const relationsSelect = state.value as Record<string, Query>;
 
@@ -108,7 +114,7 @@ export const loadRelations = async (
     savepointState,
   )) as RecordUnknown[];
 
-  for (const row of result as RecordUnknown[]) {
+  for (const row of records) {
     const relationRow = relationsResult.find((relationRow) => {
       return !primaryKeys.some(
         (key, i) => relationRow[relationKeyAliases[i]] !== row[key],
