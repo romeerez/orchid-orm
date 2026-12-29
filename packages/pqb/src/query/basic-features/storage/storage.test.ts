@@ -91,15 +91,14 @@ describe('storage', () => {
           .whereIn('id', ids)
           .toSQL(),
         `
+          WITH ${cteSql}
           SELECT * FROM "current"."table"
           WHERE "table"."id" IN (
             SELECT "table"."id" FROM "current"."table"
             WHERE "table"."id" IN (
               WITH ${cteSql} SELECT "cte"."id" FROM "cte"
             )
-          ) AND "table"."id" IN (
-            WITH ${cteSql} SELECT "cte"."id" FROM "cte"
-          )
+          ) AND "table"."id" IN (SELECT "cte"."id" FROM "cte")
         `,
       );
 
@@ -360,13 +359,19 @@ describe('storage', () => {
 
   it('should call a schema function once, when a table needs the default schema', async () => {
     const db = createDbWithAdapter({ adapter: testAdapter });
-    const user = db('user');
+    const user = db('user', (t) => ({ id: t.identity().primaryKey() }));
     const countIsNotNegative = user.or(user.count().gte(0));
     const getSchema = jest.fn(() => 'schema');
 
     await db.withOptions({ schema: getSchema }, async () => {
       const userWithSchema = user.withSchema('schema');
       await db.query`SELECT ${userWithSchema.or(userWithSchema.count().gte(0))}`;
+
+      const fromCte = userWithSchema
+        .with('user', userWithSchema.select('id'))
+        .from('user')
+        .select('id');
+      userWithSchema.whereIn('id', fromCte).toSQL();
       expect(getSchema).not.toHaveBeenCalled();
 
       await db.query`SELECT ${countIsNotNegative}, ${countIsNotNegative}`;

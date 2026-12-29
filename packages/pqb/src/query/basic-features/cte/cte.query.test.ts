@@ -13,6 +13,7 @@ import {
 } from 'test-utils';
 import { createDbWithAdapter } from '../../db';
 import { CteOptions } from './cte.sql';
+import { NotFoundError } from '../../errors';
 
 const makeOptions = (
   select: string,
@@ -197,8 +198,8 @@ describe('cte', () => {
     ]);
 
     const active = db.user
-      .with('user', db.user.where({ Active: true }).select('Name'))
-      .from('user')
+      .with('active', db.user.where({ Active: true }).select('Name'))
+      .from('active')
       .select('Name');
 
     const q = db.user.with('found', active).from('found');
@@ -207,11 +208,11 @@ describe('cte', () => {
       q.toSQL(),
       `
         WITH
-          "user" AS (
+          "active" AS (
             SELECT "User"."name" "Name" FROM "schema"."user" "User"
             WHERE "User"."active" = $1
           ),
-          "found" AS (SELECT "user"."Name" FROM "user")
+          "found" AS (SELECT "active"."Name" FROM "active")
         SELECT * FROM "found"
       `,
       [true],
@@ -289,37 +290,208 @@ describe('cte', () => {
     expect(await q).toEqual([{ Id: activeId }]);
   });
 
-  it('should keep the source table visible when a later sub-query declares a CTE with the same name', () => {
-    const table = createDbWithAdapter({ adapter: testAdapter })(
-      'table',
-      (t) => ({ id: t.identity().primaryKey(), name: t.text() }),
-    );
-    const names = table
-      .with('table', table.select('name').where({ id: 1 }))
-      .from('table')
-      .select('name');
+  describe('CTE of a sub-query with the name of a table', () => {
+    const dbWithoutSchema = createDbWithAdapter({ adapter: testAdapter });
+    const table = dbWithoutSchema('user', (t) => ({
+      id: t.identity().primaryKey(),
+      name: t.text(),
+      password: t.text(),
+      active: t.boolean().nullable(),
+    }));
 
-    const cteSql = (param: string) =>
-      `WITH "table" AS (SELECT "table"."name" FROM "table" WHERE "table"."id" = ${param})`;
+    let activeId: number;
+    let inactiveId: number;
+    beforeEach(async () => {
+      [activeId, inactiveId] = await db.user.pluck('Id').insertMany([
+        { ...UserData, Name: 'active', Active: true },
+        { ...UserData, Name: 'inactive', Active: false },
+      ]);
+      await dbWithoutSchema.query`SET LOCAL search_path TO "schema"`;
+    });
 
-    expectSql(
-      table
-        .whereIn('id', table.whereIn('name', names).select('id'))
-        .whereIn('name', names)
-        .toSQL(),
-      `
-        SELECT * FROM "table"
-        WHERE "table"."id" IN (
-          SELECT "table"."id" FROM "table"
-          WHERE "table"."name" IN (
-            ${cteSql('$1')} SELECT "table"."name" FROM "table"
+    const active = table
+      .with('user', table.where({ active: true }).select('id'))
+      .from('user')
+      .select('id');
+    const inactive = table.where({ active: false }).select('id');
+
+    it('should not hide the table from other sub-queries', async () => {
+      const q = table.whereNotIn('id', active).whereIn('id', inactive);
+
+      expectSql(
+        q.select('id').toSQL(),
+        `
+          WITH "user#" AS (SELECT "user"."id" FROM "user" WHERE "user"."active" = $1)
+          SELECT "user"."id" FROM "user"
+          WHERE NOT "user"."id" IN (
+            WITH "user" AS (SELECT * FROM "user#") SELECT "user"."id" FROM "user"
+          ) AND "user"."id" IN (
+            SELECT "user"."id" FROM "user" WHERE "user"."active" = $2
           )
-        ) AND "table"."name" IN (
-          ${cteSql('$2')} SELECT "table"."name" FROM "table"
+        `,
+        [true, false],
+      );
+
+      await q.delete();
+      expect(await table.pluck('id')).toEqual([activeId]);
+    });
+
+    it('should not hide the table from a CTE of a deeply nested query', async () => {
+      const nestedInactive = table
+        .with('user', inactive)
+        .from('user')
+        .select('id');
+
+      await table
+        .whereIn('id', active)
+        .whereNotIn('id', table.whereIn('id', nestedInactive).select('id'))
+        .delete();
+
+      expect(await table.pluck('id')).toEqual([inactiveId]);
+    });
+
+    it('should not hide the table when the CTE writes or must find a record', async () => {
+      const found = table
+        .with('user', table.find(activeId).select('id'))
+        .from('user')
+        .select('id');
+      expect(
+        await table
+          .whereNotIn('id', found)
+          .where({ active: false })
+          .pluck('id'),
+      ).toEqual([inactiveId]);
+
+      const deleted = table
+        .with('user', table.find(activeId).select('id').delete())
+        .from('user')
+        .select('id');
+      expect(await table.whereNotIn('id', deleted).pluck('id')).toEqual([
+        inactiveId,
+      ]);
+      expect(await table.pluck('id')).toEqual([inactiveId]);
+    });
+
+    it('should throw when a record required by the CTE is not found', async () => {
+      const found = table
+        .with('user', table.find(0).select('id'))
+        .from('user')
+        .select('id');
+
+      await expect(table.whereNotIn('id', found).pluck('id')).rejects.toThrow(
+        NotFoundError,
+      );
+    });
+
+    it('should be visible to other CTEs of the same sub-query', async () => {
+      const ids = table
+        .with('user', table.where({ active: true }).select('id'))
+        .with('ids', (q) => q.from('user').select('id'))
+        .from('ids')
+        .select('id');
+
+      expect(await table.whereIn('id', ids).pluck('id')).toEqual([activeId]);
+    });
+
+    it('should be visible to raw SQL in another CTE of the same sub-query', async () => {
+      const q = table.with('user', table.where({ active: true }).select('id'));
+
+      const ids = q
+        .withSql(
+          'ids',
+          (t) => ({ id: t.integer() }),
+          () => sql`SELECT "id" FROM "user"`,
         )
-      `,
-      [1, 1],
-    );
+        .from('ids')
+        .select('id');
+      expect(await table.whereIn('id', ids).pluck('id')).toEqual([activeId]);
+
+      const deletedIds = q
+        .withSql(
+          'ids',
+          (t) => ({ id: t.integer() }),
+          () => sql`
+            WITH "picked" AS (SELECT "id" FROM "user")
+            DELETE FROM "user" WHERE "id" IN (SELECT "id" FROM "picked")
+            RETURNING "id"
+          `,
+        )
+        .from('ids')
+        .select('id');
+      await table.whereIn('id', deletedIds);
+      expect(await table.pluck('id')).toEqual([inactiveId]);
+    });
+
+    it('should run once when a nested query uses it too', async () => {
+      const created = table
+        .with('user', table.select('id').insert({ name: 'new', password: '' }))
+        .from('user')
+        .select('id');
+
+      await table
+        .whereIn('id', created)
+        .whereIn('id', table.whereIn('id', created).select('id'));
+
+      expect(await table.count()).toBe(3);
+    });
+
+    it('should support a recursive CTE', async () => {
+      const ids = table
+        .withRecursive(
+          'user',
+          { union: 'UNION' },
+          db.user.where({ Active: true }).select({ id: 'Id' }),
+          (q) => q.from('user').select('id'),
+        )
+        .from('user')
+        .select('id');
+
+      expect(
+        await table.whereNotIn('id', ids).whereIn('id', inactive).pluck('id'),
+      ).toEqual([inactiveId]);
+    });
+
+    it('should be rejected when several sub-queries have CTEs with this name', async () => {
+      const q = table.with('user', table.where({ active: true }).select('id'));
+      const rawIds = q
+        .withSql(
+          'ids',
+          (t) => ({ id: t.integer() }),
+          () => sql`SELECT "id" FROM "user"`,
+        )
+        .from('ids')
+        .select('id');
+
+      for (const [ids1, ids2] of [
+        [active, active],
+        [active, rawIds],
+        [rawIds, active],
+      ]) {
+        await expect(
+          table.whereIn('id', ids1).orWhereIn('id', ids2),
+        ).rejects.toThrow('specified more than once');
+      }
+    });
+
+    it('should be rejected when a CTE generated for a write has the same name', async () => {
+      const tableQ = dbWithoutSchema('q', (t) => ({
+        id: t.integer().primaryKey(),
+      }));
+      const ids = tableQ.with('q', tableQ.select('id')).from('q').select('id');
+      const updated = table.find(activeId).select('id').update({ name: 'new' });
+
+      for (const q of [
+        table.whereIn('id', updated).whereNotIn('id', ids),
+        table
+          .with('active', active)
+          .whereNotIn('id', ids)
+          .whereIn('id', updated),
+      ]) {
+        await expect(q).rejects.toThrow(
+          'WITH query name "q" specified more than once',
+        );
+      }
+    });
   });
 
   it('should not mix up CTEs with the same name in nested queries', async () => {

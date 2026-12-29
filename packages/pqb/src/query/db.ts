@@ -85,7 +85,10 @@ import { AsyncStateStorage } from './basic-features/storage/storage';
 import { DbRole } from './extra-features/roles/roles';
 import { Rls } from './extra-features/rls/rls.db';
 import { Grant } from './extra-features/grants/grants.db';
-import { getTableNameInDb } from './basic-features/table-name-in-db/table-name-in-db';
+import {
+  addTableName,
+  getTableNameInDb,
+} from './basic-features/table-name-in-db/table-name-in-db';
 import { type BrandColumnsShape } from '../columns/brand';
 
 type ShapeHasPrimaryKeys<Shape extends Column.QueryColumnsInit> = {
@@ -451,6 +454,8 @@ export class Db<
       language: options.language,
       schema: options?.schema,
     } as QueryData;
+
+    if (this.q.nameInDb) addTableName(qb, this.q.nameInDb, options.schema);
 
     let shapeHasPrimaryKey: boolean | undefined;
     for (const key in shape) {
