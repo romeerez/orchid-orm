@@ -26,6 +26,7 @@ import {
 } from '../../utils';
 import { PrepareSubQueryForSql } from '../internal-features/sub-query/sub-query-for-sql';
 import { SQLQueryArgs } from '../db-sql-query';
+import { checkRawSqlScope } from '../basic-features/cte/cte-names';
 
 let prepareSubQueryForSql: PrepareSubQueryForSql;
 export const setRawSqlPrepareSubQueryForSql = (fn: PrepareSubQueryForSql) => {
@@ -173,6 +174,14 @@ export class RawSql<
   }
 }
 
+// SQL written by a user, unlike `RawSql` that the library builds itself.
+class UserRawSql extends RawSql {
+  makeSQL(ctx: ToSqlValues, quotedAs?: string): string {
+    checkRawSqlScope(ctx);
+    return super.makeSQL(ctx, quotedAs);
+  }
+}
+
 // Check if something is a raw SQL.
 export const isRawSQL = (arg: unknown): arg is RawSqlBase =>
   arg instanceof RawSql;
@@ -261,10 +270,10 @@ export function raw<T = never>(
 ): DynamicRawSQL<Column.Pick.QueryColumnOfType<T>>;
 export function raw(...args: SQLArgs) {
   return isTemplateLiteralArgs(args)
-    ? new RawSql(args)
+    ? new UserRawSql(args)
     : typeof args[0] === 'function'
       ? new DynamicRawSQL(args[0])
-      : new RawSql(args[0].raw, args[0].values);
+      : new UserRawSql(args[0].raw, args[0].values);
 }
 
 // Raw SQL count(*) to apply directly to `QueryData.select`.
@@ -272,7 +281,7 @@ export const countSelect = [new RawSql('count(*)')];
 
 export function sqlQueryArgsToExpression(args: SQLQueryArgs): RawSqlBase {
   return Array.isArray(args[0])
-    ? new RawSql(args as TemplateLiteralArgs)
+    ? new UserRawSql(args as TemplateLiteralArgs)
     : (args[0] as never);
 }
 
@@ -356,19 +365,19 @@ export interface SqlFn extends SqlFnMethods {
 export const sqlFn: SqlFn = ((...args: any[]): any => {
   const arg = args[0];
   if (Array.isArray(arg)) {
-    return new RawSql(args as TemplateLiteralArgs);
+    return new UserRawSql(args as TemplateLiteralArgs);
   }
 
   if (typeof args[0] === 'string') {
-    return new RawSql(args[0]);
+    return new UserRawSql(args[0]);
   }
 
   if (args[1] !== undefined) {
-    return new RawSql(args[1], arg);
+    return new UserRawSql(args[1], arg);
   }
 
   return (...args: TemplateLiteralArgs) =>
-    new RawSql(args, arg as RecordUnknown);
+    new UserRawSql(args, arg as RecordUnknown);
 }) as SqlFn;
 
 sqlFn.ref = (name) => new SqlRefExpression(name);
@@ -385,7 +394,8 @@ export class UnsafeSqlExpression extends Expression {
     this.q = { expr: this };
   }
 
-  makeSQL(): string {
+  makeSQL(ctx: ToSqlValues): string {
+    checkRawSqlScope(ctx);
     return String(this.sql);
   }
 }

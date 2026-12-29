@@ -848,4 +848,192 @@ describe('whereExists', () => {
       expect(await query).toEqual([{ Id: user.Id }]);
     });
   });
+
+  describe('`with` of the provided query (#1241)', () => {
+    useTestDatabase();
+
+    const writers = db.profile
+      .with('writers', db.profile.where({ Bio: 'writer' }).select('UserId'))
+      .from('writers');
+
+    beforeEach(async () => {
+      const [annId, bobId] = await db.user.pluck('Id').insertMany([
+        { ...UserData, Name: 'Ann' },
+        { ...UserData, Name: 'Bob' },
+      ]);
+      await db.profile.insertMany([
+        { ...ProfileData, UserId: annId, Bio: 'actor' },
+        { ...ProfileData, UserId: bobId, Bio: 'writer' },
+      ]);
+    });
+
+    it('should be moved to the main query', async () => {
+      const q = db.user
+        .whereExists(writers, 'UserId', 'User.Id')
+        .select('Name');
+
+      expectSql(
+        q.toSQL(),
+        `
+          WITH "writers#" AS (
+            SELECT "Profile"."user_id" "UserId"
+            FROM "schema"."profile" "Profile"
+            WHERE "Profile"."bio" = $1
+          )
+          SELECT "User"."name" "Name" FROM "schema"."user" "User"
+          WHERE EXISTS (
+            SELECT 1 FROM "writers#" "writers"
+            WHERE "writers"."UserId" = "User"."id"
+          )
+        `,
+        ['writer'],
+      );
+
+      expect(await q).toEqual([{ Name: 'Bob' }]);
+      expect(
+        await db.user
+          .whereNotExists(writers, 'UserId', 'User.Id')
+          .pluck('Name'),
+      ).toEqual(['Ann']);
+    });
+
+    it('should support an alias with the name of the table', async () => {
+      const q = db.user.whereExists(writers.as('Profile'), 'UserId', 'User.Id');
+
+      expect(await q.pluck('Name')).toEqual(['Bob']);
+    });
+
+    it('should support a callback that needs a sub-query', async () => {
+      const q = db.user.whereExists(writers, (q) =>
+        q.on('UserId', 'User.Id').limit(1),
+      );
+
+      expect(await q.pluck('Name')).toEqual(['Bob']);
+    });
+
+    it('should support `with` in a callback for a CTE', async () => {
+      const q = db.user
+        .with('profiles', db.profile.select('Id', 'UserId'))
+        .whereExists('profiles', (q) =>
+          q
+            .with('writers', db.profile.where({ Bio: 'writer' }).select('Id'))
+            .join('writers', 'writers.Id', 'profiles.Id')
+            .on('UserId', 'User.Id'),
+        );
+
+      expect(await q.pluck('Name')).toEqual(['Bob']);
+    });
+
+    it('should support using the same query in another sub-query', async () => {
+      const ids = writers.limit(1).select('UserId');
+
+      for (const q of [
+        db.user.whereExists(writers, 'UserId', 'User.Id').whereIn('Id', ids),
+        db.user.whereExists(
+          writers.whereIn('UserId', ids),
+          'UserId',
+          'User.Id',
+        ),
+      ]) {
+        expect(await q.pluck('Name')).toEqual(['Bob']);
+      }
+    });
+
+    it('should run a CTE once when several sub-queries use it', async () => {
+      const added = db.profile
+        .with(
+          'added',
+          db.profile.select('UserId').insert({
+            ...ProfileData,
+            UserId: db.user.where({ Name: 'Ann' }).get('Id'),
+            Bio: 'added',
+          }),
+        )
+        .from('added');
+      const ids = added.select('UserId');
+
+      for (const q of [
+        db.user.whereExists(added, 'UserId', 'User.Id').whereIn('Id', ids),
+        db.user.whereIn('Id', ids).whereExists(added, 'UserId', 'User.Id'),
+      ]) {
+        expect(await q.pluck('Name')).toEqual(['Ann']);
+        expect(await db.profile.where({ Bio: 'added' }).delete()).toBe(1);
+      }
+    });
+
+    it('should support a recursive CTE', async () => {
+      const users = db.user.with('found', db.user.select('Id')).from('found');
+      const found = db.user
+        .withRecursive(
+          'found',
+          { union: 'UNION' },
+          db.user.where({ Name: 'Bob' }).select('Id'),
+          (q) => q.from('found').select('Id'),
+        )
+        .from('found');
+
+      for (const source of [found, users.whereIn('Id', found.select('Id'))]) {
+        const q = db.user.whereExists(source, 'Id', 'User.Id');
+
+        expect(await q.pluck('Name')).toEqual(['Bob']);
+      }
+    });
+
+    it('should throw when raw SQL refers to a CTE by its name', async () => {
+      const profiles = db.profile.with(
+        'writers',
+        db.profile.where({ Bio: 'writer' }).select('UserId'),
+      );
+      const writersSql = sql`SELECT * FROM "writers"`;
+
+      for (const source of [
+        profiles.whereSql`"profile"."user_id" IN (${writersSql})`,
+        profiles
+          .fromSql((t) => ({ UserId: t.integer() }), writersSql)
+          .as('found'),
+        profiles
+          .withSql(
+            'found',
+            (t) => ({ UserId: t.integer() }),
+            () => writersSql,
+          )
+          .from('found'),
+      ]) {
+        await expect(
+          db.user.whereExists(source as typeof profiles, 'UserId', 'User.Id'),
+        ).rejects.toThrow(
+          'Cannot use raw SQL in a query with CTEs that is passed to `whereExists`',
+        );
+      }
+    });
+
+    it('should not hide another CTE with the same name from conditions of the query', async () => {
+      const profiles = db.profile
+        .with('q', db.profile.select('UserId'))
+        .from('q');
+      const writerIds = db.profile.where({ Bio: 'writer' }).select('UserId');
+
+      for (const ids of [
+        db.profile.with('q', writerIds).from('q').select('UserId'),
+        // this query is moved to a CTE that has the name `q` by default
+        writerIds.update({ Bio: 'editor' }),
+      ]) {
+        const q = db.user.whereExists(
+          profiles.whereIn('UserId', ids),
+          'UserId',
+          'User.Id',
+        );
+
+        expect(await q.pluck('Name')).toEqual(['Bob']);
+      }
+    });
+
+    it('should work in a sub-query', async () => {
+      const found = db.user
+        .whereExists(writers, 'UserId', 'User.Id')
+        .select('Id');
+
+      expect(await db.user.whereIn('Id', found).pluck('Name')).toEqual(['Bob']);
+    });
+  });
 });

@@ -6,7 +6,7 @@ import { JoinedShapes, QueryData, QueryScopeData } from '../../query-data';
 import { Column } from '../../../columns/column';
 import { SelectItem, selectToSql } from '../select/select.sql';
 import { OperatorToSQL } from '../../../columns/operators';
-import { moveMutativeQueryToCte } from '../cte/cte.sql';
+import { existsCtesToSql, moveMutativeQueryToCte } from '../cte/cte.sql';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import { _getQueryOuterAliases, getQueryAs, QueryDataAliases } from '../as/as';
 import { ColumnsParsers } from '../../query-columns/query-column-parsers';
@@ -473,14 +473,32 @@ const internalConditionToSql = (
   }
 
   if ('EXISTS' in data) {
+    const args = data.EXISTS;
+    const source = (
+      'j' in args
+        ? args.j
+        : 'q' in args
+          ? args.q
+          : 'r' in args
+            ? args.r
+            : undefined
+    ) as Query | undefined;
+
+    const { cteNames } = ctx;
+    // a source that is a sub-query (`s`) handles its `with` on its own
+    if (source?.q.with && !('s' in args && args.s)) {
+      existsCtesToSql(ctx, source.q.with);
+    }
+
     const { target, on } = processJoinItem(
       ctx,
       table,
       query,
-      data.EXISTS,
+      args,
       quotedAs,
       true,
     );
+    ctx.cteNames = cteNames;
 
     return `EXISTS (SELECT 1 FROM ${target}${
       on ? ` WHERE ${conditionToSql(on)}` : ''

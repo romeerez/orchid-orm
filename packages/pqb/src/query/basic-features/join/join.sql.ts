@@ -13,7 +13,12 @@ import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
 import { JoinedShapes, QueryData } from '../../query-data';
 import { RawSql } from '../../expressions/raw-sql';
 import { Column } from '../../../columns/column';
-import { moveMutativeQueryToCte } from '../cte/cte.sql';
+import {
+  moveMutativeQueryToCte,
+  quoteCte,
+  quoteSourceTable,
+  quoteTableToRead,
+} from '../cte/cte.sql';
 import { Expression, isExpression } from '../../expressions/expression';
 import { _getQueryAliasOrName, getQueryAs } from '../as/as';
 import {
@@ -25,12 +30,9 @@ import {
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import {
   getQueryRelationAliasForAs,
-  quoteFromWithSchema,
   requireTableOrStringFrom,
 } from '../../sql/sql';
-import { getQuerySchema } from '../storage/storage';
 import { fromExpressionToSql } from '../from/from-expression.sql';
-import { quoteSourceTable } from '../cte/cte.sql';
 import { SelectItem } from '../select/select.sql';
 import { ColumnsShape } from '../../../columns';
 import { getColumnCastType } from '../../../columns/column.utils';
@@ -279,26 +281,23 @@ export const processJoinItem = (
       r?: Query;
     };
 
-    const joinTable = j.q.nameInDb || requireTableOrStringFrom(j);
-    target = quoteFromWithSchema(getQuerySchema(j), joinTable);
-
     const as = j.q.as as string;
     const joinAs = `"${as}"`;
-    const alias = getQueryRelationAliasForAs(j, as);
-    if (alias) {
-      target += ` ${alias}`;
-    }
 
     if (r && s) {
       target = subJoinToSql(
         ctx,
         j,
-        `"${joinTable}"`,
+        `"${j.q.nameInDb || requireTableOrStringFrom(j)}"`,
         !forbidLateral,
         joinAs,
         true,
       );
     } else {
+      target = quoteTableToRead(ctx, j);
+      const alias = getQueryRelationAliasForAs(j, as);
+      if (alias) target += ` ${alias}`;
+
       if (whereExists) target = appendQueryJoins(ctx, target, j, joinAs);
       on = whereToSql(ctx, j, j.q, joinAs);
     }
@@ -306,7 +305,8 @@ export const processJoinItem = (
     target = args.x.makeSQL(ctx, quotedAs);
   } else if ('w' in args) {
     const { w } = args;
-    target = `"${w}"`;
+    const joinAs = `"${w}"`;
+    target = quoteCte(ctx, w) || joinAs;
 
     if ('r' in args) {
       const { s, r } = args as {
@@ -315,9 +315,8 @@ export const processJoinItem = (
         r: SubQueryForSql;
       };
       if (s) {
-        target = subJoinToSql(ctx, r, target, !forbidLateral, target);
+        target = subJoinToSql(ctx, r, joinAs, !forbidLateral, joinAs);
       } else {
-        const joinAs = target;
         if (whereExists) target = appendQueryJoins(ctx, target, r, joinAs);
         on = whereToSql(ctx, r as unknown as Query, r.q, joinAs);
       }
@@ -326,7 +325,7 @@ export const processJoinItem = (
         args.a,
         ctx,
         query,
-        target,
+        joinAs,
         (query.joinedShapes as JoinedShapes)[w],
         quotedAs,
       );
@@ -449,9 +448,12 @@ const appendQueryJoins = (
 ) => {
   if (!query.q.join) return target;
 
-  const sql = [target];
-  pushJoinSql({ ...ctx, sql }, query, quotedAs);
-  return sql.join(' ');
+  const { sql } = ctx;
+  ctx.sql = [target];
+  pushJoinSql(ctx, query, quotedAs);
+  target = ctx.sql.join(' ');
+  ctx.sql = sql;
+  return target;
 };
 
 const getArgQueryTarget = (
@@ -482,12 +484,17 @@ const getArgQueryTarget = (
     };
   } else {
     const aliasToAdd = getQueryRelationAliasForAs(first, joinQuery.as);
-    let target = quotedFrom || quoteSourceTable(ctx, first);
-    if (aliasToAdd) {
-      joinAs = aliasToAdd;
-      target += ` ${aliasToAdd}`;
-    }
-    return { target, joinAs };
+    if (aliasToAdd) joinAs = aliasToAdd;
+
+    const { from } = joinQuery;
+    return {
+      target:
+        typeof from === 'string'
+          ? quoteCte(ctx, from, aliasToAdd) ||
+            (aliasToAdd ? `"${from}" ${aliasToAdd}` : `"${from}"`)
+          : quoteSourceTable(ctx, first, aliasToAdd),
+      joinAs,
+    };
   }
 };
 
