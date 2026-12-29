@@ -38,6 +38,7 @@ import {
   QuerySchema,
   internalSchemaConfig,
   UpdateSelf,
+  addTableName,
 } from 'pqb/internal';
 import {
   addAutoForeignKey,
@@ -433,11 +434,13 @@ export const makeHasAndBelongsToManyMethod = (
   }
 
   baseQuery.shape = shape;
+  const joinTableSchema = options.through.schema || schema;
   baseQuery.q = {
     ...baseQuery.q,
-    schema: options.through.schema || schema,
+    schema: joinTableSchema,
     shape: baseQuery.shape,
   };
+  addTableName(qb, joinTable, joinTableSchema);
   const subQuery = Object.create(baseQuery) as Query;
 
   addAutoForeignKey(

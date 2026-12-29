@@ -345,6 +345,7 @@ export {
 export { getQueryAs } from './query/basic-features/as/as';
 export { raw } from './query/expressions/raw-sql';
 export { addTopCte, addTopCteSql } from './query/basic-features/cte/cte.sql';
+export { addTableName } from './query/basic-features/table-name-in-db/table-name-in-db';
 export { pushQueryOnForOuter } from './query/basic-features/join/join';
 export {
   markRelationConditions,

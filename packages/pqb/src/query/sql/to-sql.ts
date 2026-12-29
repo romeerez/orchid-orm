@@ -72,8 +72,6 @@ export interface TopToSqlCtx
   topCTE?: TopCTE;
   // the main query collects CTEs from its direct sub-queries
   collectsSubQueryCtes?: true;
-  // names of CTEs that sub-queries have in their own `WITH`
-  localCteNames?: Set<string>;
   tableHook?: TableHook;
   mutativeQueriesSelectRelationsSqlState?: MutativeQueriesSelectRelationsSqlState;
   // `NULL` for the data of hooks is in the select list of the main query.

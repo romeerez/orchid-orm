@@ -245,6 +245,47 @@ describe('hasAndBelongsToMany', () => {
       );
     });
 
+    it('should not read a CTE of another sub-query with the name of the join table', () => {
+      const { defineTable } = createTableFactory();
+
+      const Post = defineTable('post', (t) => ({
+        id: t.identity().primaryKey(),
+      })).relations((post) => ({
+        tags: post('id')
+          .hasAndBelongsToMany(() => Tag('id'))
+          .through('post_tag', 'post_id', 'tag_id'),
+      }));
+
+      const Tag = defineTable('tag', (t) => ({
+        id: t.identity().primaryKey(),
+      }));
+
+      const orm = orchidORMWithAdapter(ormParams, { post: Post, tag: Tag });
+      const ids = orm.tag
+        .with('post_tag', orm.tag.select('id'))
+        .from('post_tag')
+        .select('id');
+
+      expectSql(
+        orm.post.whereExists('tags').whereIn('id', ids).toSQL(),
+        `
+          WITH "post_tag#" AS (SELECT "tag"."id" FROM "tag")
+          SELECT * FROM "post"
+          WHERE EXISTS (
+            SELECT 1 FROM "tag" "tags"
+            WHERE EXISTS (
+              SELECT 1 FROM "post_tag"
+              WHERE "post_tag"."tag_id" = "tags"."id"
+                AND "post_tag"."post_id" = "post"."id"
+            )
+          ) AND "post"."id" IN (
+            WITH "post_tag" AS (SELECT * FROM "post_tag#")
+            SELECT "post_tag"."id" FROM "post_tag"
+          )
+        `,
+      );
+    });
+
     it('should support whereExists using `on`', () => {
       expectSql(
         db.user.whereExists('activeChats').toSQL(),

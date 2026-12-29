@@ -148,6 +148,10 @@ const getDefaultSchema = (): string | undefined => {
   return currentDefaultSchema;
 };
 
+/** Checks if there is a default schema without calling its function, which can return an empty string. */
+export const hasStaticDefaultSchema = (): boolean =>
+  typeof currentDefaultSchema === 'string' && currentDefaultSchema !== '';
+
 export const getQuerySchema = ({
   q: { schema },
 }: PickQueryQ): QuerySchema | undefined => schema || getDefaultSchema();

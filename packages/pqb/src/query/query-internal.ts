@@ -50,6 +50,9 @@ export interface QueryInternal<
   uniqueColumnNames: UniqueColumnNames;
   uniqueColumnTuples: UniqueColumnTuples;
   uniqueConstraints: UniqueConstraints;
+  // Of the query builder: names of tables and views without a static schema.
+  // A CTE with the same name hides such a table.
+  tableNames?: Set<string>;
   extensions?: DbExtension[];
   domains?: DbDomainArgRecord;
   generatorIgnore?: GeneratorIgnore;

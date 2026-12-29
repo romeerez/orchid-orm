@@ -14,6 +14,7 @@ import {
   MessageData,
 } from 'test-utils';
 import { orchidORMWithAdapter } from '../../orm-instance/orm-instance';
+import { createTableFactory } from '../../orm-table/table';
 
 describe('belongsTo update', () => {
   useTestORM();
@@ -335,6 +336,39 @@ describe('belongsTo update', () => {
       expect(getQueriesCount()).toEqual(1);
 
       expect(res).toEqual(expect.any(NotFoundError));
+    });
+
+    it('should reject a sub-query that has a CTE with the same name as the CTE of the related record', () => {
+      const { defineTable } = createTableFactory();
+
+      const Author = defineTable('author', (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+      }));
+
+      const Post = defineTable('post', (t) => ({
+        id: t.identity().primaryKey(),
+        authorId: t.integer(),
+      })).relations((post) => ({
+        author: post('authorId').belongsTo(() => Author('id')),
+      }));
+
+      const Q = defineTable('q', (t) => ({ id: t.identity().primaryKey() }));
+
+      const orm = orchidORMWithAdapter(
+        { db: db.$qb },
+        { author: Author, post: Post, q: Q },
+      );
+      const ids = orm.q.with('q', orm.q.select('id')).from('q').select('id');
+
+      // the author is loaded in a CTE that is named `q` too
+      const q = orm.post
+        .whereIn('id', ids)
+        .update({ author: { set: { name: 'name' } } });
+
+      expect(() => q.toSQL()).toThrow(
+        'WITH query name "q" specified more than once',
+      );
     });
   });
 
