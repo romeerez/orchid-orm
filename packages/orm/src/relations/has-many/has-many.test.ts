@@ -278,6 +278,37 @@ describe('hasMany', () => {
     );
   });
 
+  it('should be rejected in a query with `with` given to `whereExists` when another CTE hides the related table', () => {
+    const { defineTable } = createTableFactory();
+
+    const Plan = defineTable('plan', (t) => ({
+      id: t.identity().primaryKey(),
+    })).relations((plan) => ({
+      accounts: plan('id').hasMany(() => Account('planId')),
+    }));
+
+    const Account = defineTable('account', (t) => ({
+      id: t.identity().primaryKey(),
+      planId: t.integer(),
+    }));
+
+    const orm = orchidORMWithAdapter(ormParams, {
+      plan: Plan,
+      account: Account,
+    });
+    const plans = orm.plan.with('found', orm.plan.select('id')).from('found');
+    const q = orm.plan.as('p').with('account', orm.account.where({ id: 1 }));
+
+    for (const source of [
+      plans.join('accounts'),
+      plans.whereExists('accounts', (q) => q.where({ 'accounts.id': 2 })),
+    ]) {
+      expect(() => q.whereNotExists(source, 'id', 'p.id').toSQL()).toThrow(
+        'CTE "account" hides the table that `whereExists` reads',
+      );
+    }
+  });
+
   it('should support nested where with exists', () => {
     // @ts-expect-error sub query must return a boolean
     db.user.where((q) => q.messages);

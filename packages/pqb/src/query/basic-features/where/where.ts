@@ -1229,6 +1229,9 @@ export class Where {
    * // find using a query builder in a callback:
    * db.user.whereExists(db.account, (q) => q.on('account.id', '=', 'user.id'));
    * ```
+   *
+   * If the query passed to `whereExists` has CTEs added by `with`, use only typed conditions in it.
+   * Raw SQL, including SQL of computed columns, can throw an error even if it doesn't refer to a CTE.
    */
   whereExists<
     T extends PickQuerySelectableShapeRelationsWithDataAs,

@@ -439,6 +439,32 @@ db.user.whereExists(db.account, 'account.id', 'user.id');
 db.user.whereExists(db.account, (q) => q.on('account.id', '=', 'user.id'));
 ```
 
+If the query passed to `whereExists` has CTEs added by [with](/guide/advanced-queries.html#with), use only typed conditions in it.
+Raw SQL, including SQL of computed columns, can throw an error even if it doesn't refer to a CTE:
+
+```ts
+const users = db.user
+  .with('admins', db.user.where({ admin: true }))
+  .from('admins');
+
+// throws an error
+await db.session.whereExists(users.whereSql`id > 0`, 'id', 'session.userId');
+
+// works
+await db.session.whereExists(
+  users.where({ id: { gt: 0 } }),
+  'id',
+  'session.userId',
+);
+
+// works: only the sub-query has CTEs, not the query passed to `whereExists`
+await db.session.whereExists(
+  db.user.whereIn('id', users.select('id')).whereSql`"user"."id" > 0`,
+  'id',
+  'session.userId',
+);
+```
+
 #### orWhereExists
 
 [//]: # 'has JSDoc'

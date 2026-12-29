@@ -2,6 +2,7 @@ import { ToSQLCtx } from '../../sql/to-sql';
 import { templateLiteralToSQL } from '../../expressions/raw-sql';
 import { QueryData } from '../../query-data';
 import { Expression, TemplateLiteralArgs } from '../../expressions/expression';
+import { checkRawSqlScope } from '../cte/cte-names';
 
 export type HavingItem = TemplateLiteralArgs | Expression[];
 
@@ -20,12 +21,14 @@ export const havingToSql = (
   quotedAs?: string,
 ): string | undefined => {
   return query.having
-    ?.map((it) =>
-      'raw' in it[0]
-        ? templateLiteralToSQL(it as TemplateLiteralArgs, ctx, quotedAs)
-        : it
-            .map((item) => (item as Expression).toSQL(ctx, quotedAs))
-            .join(' AND '),
-    )
+    ?.map((it) => {
+      if ('raw' in it[0]) {
+        checkRawSqlScope(ctx);
+        return templateLiteralToSQL(it as TemplateLiteralArgs, ctx, quotedAs);
+      }
+      return it
+        .map((item) => (item as Expression).toSQL(ctx, quotedAs))
+        .join(' AND ');
+    })
     .join(' AND ');
 };
