@@ -165,6 +165,112 @@ describe('joinLateral', () => {
     expect(res).toEqual([{ Id, other: { Name: UserData.Name } }]);
   });
 
+  describe('columns of another table in the full record', () => {
+    const author = testDb(
+      'user',
+      (t) => ({
+        id: t.identity().primaryKey(),
+        name: t.text(),
+        age: t.decimal().nullable(),
+      }),
+      undefined,
+      {
+        schema: () => 'schema',
+        computed: (q) => ({
+          isAdult: q.computeAtRuntime(['age'], (row) => Number(row.age) >= 18),
+        }),
+      },
+    ).as('author');
+
+    beforeEach(async () => {
+      await insertUserAndMessage();
+      await db.user.where({ Name: UserData.Name }).update({ Age: 18 });
+    });
+
+    it('should include the full record of that table', async () => {
+      const q = db.message
+        .joinLateral(db.message.as('other'), (q) =>
+          q
+            .on('Id', 'Message.Id')
+            .join(author, 'author.id', 'other.AuthorId')
+            .select('Decimal', 'author.*'),
+        )
+        .select({ other: 'other.*' });
+
+      expectSql(
+        q.toSQL(),
+        `
+          SELECT CASE WHEN to_jsonb("other") IS NULL THEN NULL ELSE json_build_object(
+            'Decimal', "other"."Decimal"::text,
+            'author', "other"."author"
+          ) END "other"
+          FROM "schema"."message" "Message"
+          JOIN LATERAL (
+            SELECT
+              "other"."decimal" "Decimal",
+              CASE WHEN to_jsonb("author") IS NULL THEN NULL ELSE json_build_object(
+                'id', "author"."id",
+                'name', "author"."name",
+                'age', "author"."age"::text
+              ) END "author"
+            FROM "schema"."message" "other"
+            JOIN "schema"."user" "author" ON "author"."id" = "other"."author_id"
+            WHERE ("other"."id" = "Message"."id")
+              AND ("other"."deleted_at" IS NULL)
+          ) "other" ON true
+          WHERE ("Message"."deleted_at" IS NULL)
+        `,
+      );
+
+      expect(await q).toEqual([
+        {
+          other: {
+            Decimal: null,
+            author: { id: expect.any(Number), name: UserData.Name, age: '18' },
+          },
+        },
+      ]);
+    });
+
+    it('should include the full record of that table in a union', async () => {
+      const none = db.message
+        .where({ Id: 0 })
+        .join(author, 'author.id', 'Message.AuthorId')
+        .select('Decimal', 'author.*');
+
+      const q = db.user
+        .joinLateral(db.message, (q) =>
+          q
+            .join(author, 'author.id', 'Message.AuthorId')
+            .select('Decimal', 'author.*')
+            .unionAll(none),
+        )
+        .select('Message.*');
+
+      expect(await q).toEqual([
+        {
+          Message: {
+            Decimal: null,
+            author: { id: expect.any(Number), name: UserData.Name, age: '18' },
+          },
+        },
+      ]);
+    });
+
+    it('should include a column selected together with a runtime computed column that depends on it', async () => {
+      const q = db.message
+        .joinLateral(db.message.as('other'), (q) =>
+          q
+            .on('Id', 'Message.Id')
+            .join(author, 'author.id', 'other.AuthorId')
+            .select('Decimal', 'author.age', 'author.isAdult'),
+        )
+        .select({ other: 'other.*' });
+
+      expect(await q).toEqual([{ other: { Decimal: null, age: '18' } }]);
+    });
+  });
+
   it('should not compute aliased `selectSql` and computed columns again', async () => {
     const User = testDb(
       'user',

@@ -777,15 +777,19 @@ const selectColumn = (
 // when isSubQuery is true, it will remove data.name of columns,
 // so that outside of the sub-query the columns are named with app-side names,
 // while db column names are encapsulated inside the sub-query
+//
+// `isLateral` is for `joinLateral` and for selected relations, see `getLateralShape`.
+// Other joins don't set it, even if they generate `JOIN LATERAL`.
 export const getShapeFromSelect = (
   q: IsQuery,
   isSubQuery?: boolean,
+  isLateral?: boolean,
 ): Column.QueryColumns => {
   const query = (q as Query).q;
   // a select with a union outputs the columns of its first query,
   // a mutation outputs its own returning columns.
   if (query.union && !query.type) {
-    return getOutputShape(query.union.b);
+    return getOutputShape(query.union.b, isLateral);
   }
 
   const { selectShape } = query;
@@ -830,6 +834,8 @@ export const getShapeFromSelect = (
           query,
           result,
           isSubQuery,
+          undefined,
+          isLateral,
         );
       } else if (isExpression(item)) {
         result.value = item.result.value;
@@ -845,6 +851,7 @@ export const getShapeFromSelect = (
               result,
               isSubQuery,
               key,
+              isLateral,
             );
           } else if (isExpression(it)) {
             result[key] = it.result.value || UnknownColumn.instance;
@@ -891,7 +898,7 @@ const toSelectedColumn = (column: Column.Pick.Data): Column => {
 // Returns the shape of a query joined with `JOIN LATERAL`:
 // it outputs every column under a key, with SQL of the column applied.
 export const getLateralShape = (q: IsQuery): Column.QueryColumns => {
-  const shape = getShapeFromSelect(q, true);
+  const shape = getShapeFromSelect(q, true, true);
 
   for (const key in shape) {
     // a selected column has no description when it is a value of raw SQL without a type
@@ -907,12 +914,15 @@ export const getLateralShape = (q: IsQuery): Column.QueryColumns => {
 // returns the shape of a query for reading it from outside:
 // a SQL computed column that the query outputs under a key is computed inside of the query,
 // outside it is a plain column that is read by that key
-export const getOutputShape = (q: IsQuery): Column.QueryColumns => {
+export const getOutputShape = (
+  q: IsQuery,
+  isLateral?: boolean,
+): Column.QueryColumns => {
   const { union, type, select } = (q as Query).q;
   // a select with a union outputs the columns of its first query
-  if (union && !type) return getOutputShape(union.b);
+  if (union && !type) return getOutputShape(union.b, isLateral);
 
-  const shape = getShapeFromSelect(q, true);
+  const shape = getShapeFromSelect(q, true, isLateral);
 
   // a value selected without a key, such as the value of `get`, has no alias in SQL,
   // so outside it cannot be read by a key
@@ -944,6 +954,7 @@ const addColumnToShapeFromSelect = (
   result: Column.QueryColumns,
   isSubQuery?: boolean,
   key?: string,
+  isLateral?: boolean,
 ) => {
   const index = arg.indexOf('.');
   if (index !== -1) {
@@ -952,6 +963,11 @@ const addColumnToShapeFromSelect = (
     const column = arg.slice(index + 1);
     if (table === as) {
       result[key || column] = shape[column];
+    } else if (isLateral && column === '*') {
+      result[key || table] = new JSONTextColumn(
+        internalSchemaConfig,
+        undefined,
+      );
     } else {
       const it = query.joinedShapes?.[table]?.[column];
       if (it)
@@ -969,7 +985,9 @@ const addColumnToShapeFromSelect = (
         );
       }
     }
-  } else {
+  } else if (!isLateral || shape[arg] || !result[key || arg]) {
+    // a dependency of a computed column of another table is not in the shape,
+    // it must not replace the column that is also selected from that table
     result[key || arg] = mapSubSelectColumn(
       shape[arg] as unknown as Column.Pick.Data,
       isSubQuery,
