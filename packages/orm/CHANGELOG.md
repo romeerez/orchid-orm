@@ -1,5 +1,39 @@
 # orchid-orm
 
+## 1.79.3
+
+### Patch Changes
+
+- 10d1a12d: Don't add a schema to the names of CTEs in `from([...])` (#1194) and when `$withOptions` sets the default schema
+- 10d1a12d: Fix joins by the name of a CTE that read another CTE joined earlier (#1237)
+- 1310fd07: Fix using the default schema of another query: after `before` hooks, in the first call of a `$prepare` query, in sub-queries inside raw `$query`, and in `toSQL` of `truncate` and `copyTableData` (#923)
+- 62488ea6: Fix selecting the full record (`table.*`) of a query joined with `joinLateral`: include the record of another table that the callback selects, and don't throw when the callback selects a runtime computed column of another table together with its dependencies (#1212)
+- 10d1a12d: Fix `with` in nested queries: keep it in deeply nested queries (#1211), and declare a CTE before the CTE that reads it (#1240). Writes and queries that must find a record, such as `find`, are not supported in a deeply nested query's `with` clause
+- 8a5d970d: Fix selecting a relation back to the table of the main query, in nested selects and after `chain`, when the table has a `decimal` or `selectSql` column (#1119)
+
+  Fix applying `selectSql` twice to columns of a selected `hasOne` or `belongsTo` relation, and to columns selected by `joinLateral` (#1131)
+
+- 3c038bd7: Omit columns selected only to compute a value at runtime from the full record of a joined query (`table.*`) (#1213)
+- 10d1a12d: Use the current default schema in each call of a `$prepare` query (#1234)
+- 0ac4cd5f: Fix missing relations in the result of `create`, `update`, and the update branch of `upsert` when the record doesn't match the conditions of the query after the change. Prevent writes in these conditions from running twice (#1088)
+- a9fe0af1: Prevent a CTE of a sub-query from hiding a table with the same name in other sub-queries (#1242)
+- 23f380a4: Don't save a write when a CTE of its sub-query must find a record and doesn't find it (#1198)
+- 23f380a4: Preserve `with` clauses in queries passed to `whereExists` and `whereNotExists` (#1241)
+- Updated dependencies [10d1a12d]
+- Updated dependencies [10d1a12d]
+- Updated dependencies [1310fd07]
+- Updated dependencies [62488ea6]
+- Updated dependencies [10d1a12d]
+- Updated dependencies [8a5d970d]
+- Updated dependencies [3c038bd7]
+- Updated dependencies [10d1a12d]
+- Updated dependencies [0ac4cd5f]
+- Updated dependencies [a9fe0af1]
+- Updated dependencies [23f380a4]
+- Updated dependencies [23f380a4]
+  - pqb@0.73.63
+  - rake-db@2.37.75
+
 ## 1.79.2
 
 ### Patch Changes
