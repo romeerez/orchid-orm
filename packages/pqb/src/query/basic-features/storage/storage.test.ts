@@ -35,6 +35,274 @@ describe('storage', () => {
     expectSql(sql, `SELECT * FROM "from-options"."table"`);
   });
 
+  it('should not add the default schema to names of CTEs', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const table = db('table', (t) => ({ id: t.identity().primaryKey() }));
+    const query = table.with('cte', table.select('id'));
+    const cteSql = `"cte" AS (SELECT "table"."id" FROM "current"."table")`;
+
+    await db.withOptions({ schema: 'current' }, async () => {
+      const from = query.from('cte');
+      expectSql(from.toSQL(), `WITH ${cteSql} SELECT * FROM "cte"`);
+      expectSql(
+        from.withSchema(undefined).toSQL(),
+        `WITH ${cteSql} SELECT * FROM "cte"`,
+      );
+      expectSql(
+        query.from(['cte']).select('cte.id').toSQL(),
+        `WITH ${cteSql} SELECT "cte"."id" FROM "cte"`,
+      );
+
+      expectSql(
+        query
+          .with('nested', (q) =>
+            q
+              .with('cte', table.select('id'))
+              .clear('with')
+              .from('cte')
+              .select('id'),
+          )
+          .from('nested')
+          .toSQL(),
+        `
+          WITH ${cteSql}, "nested" AS (SELECT "cte"."id" FROM "cte")
+          SELECT * FROM "nested"
+        `,
+      );
+
+      const withSiblings = query
+        .with('sibling', (q) => q.from('cte').select('id'))
+        .select('id');
+      expectSql(
+        table.with('outer', withSiblings).from('outer').toSQL(),
+        `
+          WITH
+            ${cteSql},
+            "sibling" AS (SELECT "cte"."id" FROM "cte"),
+            "outer" AS (SELECT "table"."id" FROM "current"."table")
+          SELECT * FROM "outer"
+        `,
+      );
+
+      const ids = query.from('cte').select('id');
+      expectSql(
+        table
+          .whereIn('id', table.whereIn('id', ids).select('id'))
+          .whereIn('id', ids)
+          .toSQL(),
+        `
+          SELECT * FROM "current"."table"
+          WHERE "table"."id" IN (
+            SELECT "table"."id" FROM "current"."table"
+            WHERE "table"."id" IN (
+              WITH ${cteSql} SELECT "cte"."id" FROM "cte"
+            )
+          ) AND "table"."id" IN (
+            WITH ${cteSql} SELECT "cte"."id" FROM "cte"
+          )
+        `,
+      );
+
+      expectSql(
+        table
+          .withRecursive('tree', { union: 'UNION' }, table.select('id'), (q) =>
+            q.from('tree').select('id').where({ id: 1 }),
+          )
+          .from('tree')
+          .toSQL(),
+        `
+          WITH RECURSIVE "tree" AS (
+            (SELECT "table"."id" FROM "current"."table")
+            UNION
+            (SELECT "tree"."id" FROM "tree" WHERE "tree"."id" = $1)
+          )
+          SELECT * FROM "tree"
+        `,
+        [1],
+      );
+
+      // `WITH RECURSIVE` is for all CTEs, so "outer" can read "cte" that is declared after it
+      const fromCte = query.from('cte').select('id').clear('with');
+      const fromTree = table
+        .withRecursive('tree', { union: 'UNION' }, table.select('id'), (q) =>
+          q.from('tree').select('id'),
+        )
+        .from('tree')
+        .select('id');
+      expectSql(
+        table
+          .with('nodes', fromTree)
+          .with('outer', fromCte)
+          .with('cte', table.select('id'))
+          .from('outer')
+          .toSQL(),
+        `
+          WITH RECURSIVE "tree" AS (
+            (SELECT "table"."id" FROM "current"."table")
+            UNION
+            (SELECT "tree"."id" FROM "tree")
+          ),
+          "nodes" AS (SELECT "tree"."id" FROM "tree"),
+          "outer" AS (SELECT "cte"."id" FROM "cte"),
+          ${cteSql}
+          SELECT * FROM "outer"
+        `,
+      );
+
+      expectSql(
+        query.joinLateral('cte', (q) => q.as('joined')).toSQL(),
+        `
+          WITH ${cteSql}
+          SELECT "table".* FROM "current"."table"
+          JOIN LATERAL (SELECT * FROM "cte" "joined") "joined" ON true
+        `,
+      );
+      expectSql(
+        query
+          .joinLateral('cte', (q) =>
+            q.as('joined').whereExists(q.where({ id: 1 }), true),
+          )
+          .toSQL(),
+        `
+          WITH ${cteSql}
+          SELECT "table".* FROM "current"."table"
+          JOIN LATERAL (
+            SELECT * FROM "cte" "joined"
+            WHERE EXISTS (SELECT 1 FROM "cte" WHERE true AND "cte"."id" = $1)
+          ) "joined" ON true
+        `,
+        [1],
+      );
+      expectSql(
+        query.join('cte', (q) => q.limit(1)).toSQL(),
+        `
+          WITH ${cteSql}
+          SELECT "table".* FROM "current"."table"
+          JOIN LATERAL (SELECT * FROM "cte" LIMIT $1) "cte" ON true
+        `,
+        [1],
+      );
+    });
+  });
+
+  it('should qualify write targets with the default schema when reading a CTE', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const table = db('table', (t) => ({ id: t.identity().primaryKey() }));
+
+    await db.withOptions({ schema: 'current' }, async () => {
+      expectSql(
+        table
+          .with('cte', table.select('id'))
+          .from('cte')
+          .all()
+          .delete()
+          .toSQL(),
+        `
+          WITH "cte" AS (SELECT "table"."id" FROM "current"."table")
+          DELETE FROM "current"."table" "cte"
+        `,
+      );
+
+      const query = table.as('t').with('table', table);
+      const changes = {
+        'INSERT INTO "current"."table"("id") VALUES ($1)': query.joinLateral(
+          'table',
+          (q) => q.select('id').create({ id: 1 }),
+        ),
+        'UPDATE "current"."table" SET "id" = $1': query.joinLateral(
+          'table',
+          (q) => q.all().select('id').update({ id: 1 }),
+        ),
+        'DELETE FROM "current"."table" WHERE "table"."id" = $1': query.join(
+          'table',
+          (q) => q.where({ id: 1 }).select('id').delete(),
+        ),
+      };
+      for (const [changeSql, q] of Object.entries(changes)) {
+        expectSql(
+          q.toSQL(),
+          `
+            WITH
+              "table" AS (SELECT * FROM "current"."table"),
+              "q" AS (${changeSql} RETURNING "table"."id")
+            SELECT "t".* FROM "current"."table" "t"
+            JOIN LATERAL (SELECT "q"."id" FROM "q") "table" ON true
+          `,
+          [1],
+        );
+      }
+    });
+  });
+
+  it('should add the default schema to a table with the name of a CTE that is not visible', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const table = db('table', (t) => ({ id: t.identity().primaryKey() }));
+
+    await db.withOptions({ schema: 'current' }, async () => {
+      // "table" is declared after "copy"
+      expectSql(
+        table
+          .with(
+            'copy',
+            table
+              .with('table', table.select('id'))
+              .from('table')
+              .select('id')
+              .clear('with'),
+          )
+          .with('table', table.select('id'))
+          .from('copy')
+          .toSQL(),
+        `
+          WITH
+            "copy" AS (SELECT "table"."id" FROM "current"."table"),
+            "table" AS (SELECT "table"."id" FROM "current"."table")
+          SELECT * FROM "copy"
+        `,
+      );
+    });
+  });
+
+  it('should add the default schema to a table with the name of a removed CTE', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const table = db('table', (t) => ({ id: t.identity().primaryKey() }));
+    const query = table.with('table', table.select('id'));
+
+    await db.withOptions({ schema: 'current' }, async () => {
+      for (const q of [
+        query.clear('with').from('table'),
+        query.from('table').clear('with'),
+      ]) {
+        expectSql(q.toSQL(), `SELECT * FROM "current"."table"`);
+      }
+
+      expectSql(
+        query.from(['table']).select('table.id').clear('with').toSQL(),
+        `SELECT "table"."id" FROM "current"."table"`,
+      );
+      expectSql(
+        query
+          .joinLateral('table', (q) => q.as('joined'))
+          .clear('with')
+          .toSQL(),
+        `
+          SELECT "table".* FROM "current"."table"
+          JOIN LATERAL (SELECT * FROM "current"."table" "joined") "joined" ON true
+        `,
+      );
+      expectSql(
+        query
+          .joinLateral('table', (q) => q.from('table').as('joined'))
+          .clear('with')
+          .toSQL(),
+        `
+          SELECT "table".* FROM "current"."table"
+          JOIN LATERAL (SELECT * FROM "current"."table") "joined" ON true
+        `,
+      );
+    });
+  });
+
   it('should not use the default schema of a previous query in `toSQL`', async () => {
     const db = createDbWithAdapter({ adapter: testAdapter });
     const table = db('table', (t) => ({
@@ -72,6 +340,38 @@ describe('storage', () => {
 
       expect(rows).toEqual([{ value: true }]);
     }
+  });
+
+  it('should keep CTEs of a query in raw SQL', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const user = db('user', (t) => ({ id: t.identity().primaryKey() }));
+    const fromCte = user.with('found', user.select('id')).from('found');
+    const countIsNotNegative = user.or(fromCte.count().gte(0));
+
+    for (const query of [
+      () => db.query`SELECT ${countIsNotNegative} AS value`,
+      () => db.query(db.sql`SELECT ${countIsNotNegative} AS value`),
+    ]) {
+      const { rows } = await db.withOptions({ schema: 'schema' }, query);
+
+      expect(rows).toEqual([{ value: true }]);
+    }
+  });
+
+  it('should call a schema function once, when a table needs the default schema', async () => {
+    const db = createDbWithAdapter({ adapter: testAdapter });
+    const user = db('user');
+    const countIsNotNegative = user.or(user.count().gte(0));
+    const getSchema = jest.fn(() => 'schema');
+
+    await db.withOptions({ schema: getSchema }, async () => {
+      const userWithSchema = user.withSchema('schema');
+      await db.query`SELECT ${userWithSchema.or(userWithSchema.count().gte(0))}`;
+      expect(getSchema).not.toHaveBeenCalled();
+
+      await db.query`SELECT ${countIsNotNegative}, ${countIsNotNegative}`;
+      expect(getSchema).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('should use the default schema in `toSQL` called with an object', async () => {

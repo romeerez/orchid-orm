@@ -1,6 +1,10 @@
 import { ToSQLCtx, ToSQLQuery } from '../../sql/to-sql';
 import { QueryData, QueryDataFromItem } from '../../query-data';
-import { moveMutativeQueryToCte } from '../cte/cte.sql';
+import {
+  isDeclaredCte,
+  moveMutativeQueryToCte,
+  quoteSourceTable,
+} from '../cte/cte.sql';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import { isExpression } from '../../expressions/expression';
 import { getQueryAs } from '../as/as';
@@ -8,7 +12,6 @@ import { searchSourcesToSql } from '../../extra-features/search/search.sql';
 import {
   getQueryRelationAliasForAs,
   quoteFromWithSchema,
-  quoteTableWithSchema,
   quoteTableWithSchemaAndAlias,
 } from '../../sql/sql';
 import { checkIfASimpleQuery } from '../../sql/check-if-a-simple-query';
@@ -61,7 +64,7 @@ const getFrom = (
     return fromToSql(ctx, query, data, from, quotedAs);
   }
 
-  let sql = quoteTableWithSchema(query);
+  let sql = quoteSourceTable(ctx, query);
   const alias = getQueryRelationAliasForAs(query, data.as);
 
   if (alias) {
@@ -100,7 +103,19 @@ const fromToSql = (
       fromQuery = from;
     }
   } else {
-    sql = quoteFromWithSchema(getQuerySchema(query), from);
+    // `withShapes` can have a CTE that isn't in the SQL
+    const isCte =
+      (data.schema === null || data.withShapes?.[from]) &&
+      isDeclaredCte(ctx, from);
+
+    // the schema of a query with several sources is for its own table
+    const schema = !isCte
+      ? getQuerySchema(query)
+      : Array.isArray(data.from)
+        ? undefined
+        : data.schema;
+
+    sql = quoteFromWithSchema(schema, from);
   }
 
   return (only === undefined ? data.only : only) ? `ONLY ${sql}` : sql;

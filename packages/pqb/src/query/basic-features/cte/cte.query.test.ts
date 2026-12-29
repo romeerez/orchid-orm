@@ -9,7 +9,9 @@ import {
   UserData,
   UserDefaultSelect,
   UserSelectAll,
+  testAdapter,
 } from 'test-utils';
+import { createDbWithAdapter } from '../../db';
 import { CteOptions } from './cte.sql';
 
 const makeOptions = (
@@ -188,6 +190,208 @@ describe('cte', () => {
     );
   });
 
+  it('should declare a nested CTE before the CTE that reads it', async () => {
+    await db.user.insertMany([
+      { ...UserData, Name: 'active', Active: true },
+      { ...UserData, Name: 'inactive', Active: false },
+    ]);
+
+    const active = db.user
+      .with('user', db.user.where({ Active: true }).select('Name'))
+      .from('user')
+      .select('Name');
+
+    const q = db.user.with('found', active).from('found');
+
+    expectSql(
+      q.toSQL(),
+      `
+        WITH
+          "user" AS (
+            SELECT "User"."name" "Name" FROM "schema"."user" "User"
+            WHERE "User"."active" = $1
+          ),
+          "found" AS (SELECT "user"."Name" FROM "user")
+        SELECT * FROM "found"
+      `,
+      [true],
+    );
+    expect(await q).toEqual([{ Name: 'active' }]);
+  });
+
+  it('should keep a CTE of a deeply nested query', async () => {
+    const [activeId] = await db.user.pluck('Id').insertMany([
+      { ...UserData, Name: 'active', Active: true },
+      { ...UserData, Name: 'inactive', Active: false },
+    ]);
+
+    const active = db.user
+      .with('found', db.user.where({ Active: true }).select('Id'))
+      .from('found')
+      .select('Id');
+
+    const q = db.user
+      .whereIn('Id', db.user.whereIn('Id', active).select('Id'))
+      .select('Id');
+
+    expectSql(
+      q.toSQL(),
+      `
+        SELECT "User"."id" "Id" FROM "schema"."user" "User"
+        WHERE "User"."id" IN (
+          SELECT "User"."id" "Id" FROM "schema"."user" "User"
+          WHERE "User"."id" IN (
+            WITH "found" AS (
+              SELECT "User"."id" "Id" FROM "schema"."user" "User"
+              WHERE "User"."active" = $1
+            )
+            SELECT "found"."Id" FROM "found"
+          )
+        )
+      `,
+      [true],
+    );
+    expect(await q).toEqual([{ Id: activeId }]);
+  });
+
+  it('should reuse a CTE already visible to a nested query', async () => {
+    const [activeId] = await db.user.pluck('Id').insertMany([
+      { ...UserData, Name: 'active', Active: true },
+      { ...UserData, Name: 'inactive', Active: false },
+    ]);
+
+    const active = db.user
+      .with('found', db.user.where({ Active: true }).select('Id'))
+      .from('found')
+      .select('Id');
+
+    const q = db.user
+      .whereIn('Id', active)
+      .whereIn('Id', db.user.whereIn('Id', active).select('Id'))
+      .select('Id');
+
+    expectSql(
+      q.toSQL(),
+      `
+        WITH "found" AS (
+          SELECT "User"."id" "Id" FROM "schema"."user" "User"
+          WHERE "User"."active" = $1
+        )
+        SELECT "User"."id" "Id" FROM "schema"."user" "User"
+        WHERE "User"."id" IN (SELECT "found"."Id" FROM "found")
+          AND "User"."id" IN (
+            SELECT "User"."id" "Id" FROM "schema"."user" "User"
+            WHERE "User"."id" IN (SELECT "found"."Id" FROM "found")
+          )
+      `,
+      [true],
+    );
+    expect(await q).toEqual([{ Id: activeId }]);
+  });
+
+  it('should keep the source table visible when a later sub-query declares a CTE with the same name', () => {
+    const table = createDbWithAdapter({ adapter: testAdapter })(
+      'table',
+      (t) => ({ id: t.identity().primaryKey(), name: t.text() }),
+    );
+    const names = table
+      .with('table', table.select('name').where({ id: 1 }))
+      .from('table')
+      .select('name');
+
+    const cteSql = (param: string) =>
+      `WITH "table" AS (SELECT "table"."name" FROM "table" WHERE "table"."id" = ${param})`;
+
+    expectSql(
+      table
+        .whereIn('id', table.whereIn('name', names).select('id'))
+        .whereIn('name', names)
+        .toSQL(),
+      `
+        SELECT * FROM "table"
+        WHERE "table"."id" IN (
+          SELECT "table"."id" FROM "table"
+          WHERE "table"."name" IN (
+            ${cteSql('$1')} SELECT "table"."name" FROM "table"
+          )
+        ) AND "table"."name" IN (
+          ${cteSql('$2')} SELECT "table"."name" FROM "table"
+        )
+      `,
+      [1, 1],
+    );
+  });
+
+  it('should not mix up CTEs with the same name in nested queries', async () => {
+    const ids = await db.user.pluck('Id').insertMany([
+      { ...UserData, Name: 'active', Active: true },
+      { ...UserData, Name: 'inactive', Active: false },
+    ]);
+
+    const byActive = (Active: boolean) =>
+      db.user
+        .with('found', db.user.where({ Active }).select('Id'))
+        .from('found')
+        .select('Id');
+    const nestedInactive = db.user.whereIn('Id', byActive(false)).select('Id');
+
+    await db.user
+      .whereIn('Id', byActive(true))
+      .whereNotIn('Id', nestedInactive)
+      .delete();
+
+    expect(await db.user.pluck('Id')).toEqual([ids[1]]);
+  });
+
+  it('should not mix up CTEs with the same SQL that read different CTEs', async () => {
+    const ids = await db.user.pluck('Id').insertMany([
+      { ...UserData, Name: 'active', Active: true },
+      { ...UserData, Name: 'inactive', Active: false },
+    ]);
+
+    const readSource = sql`SELECT "Id" FROM "source"`;
+    const byActive = (Active: boolean) =>
+      db.user
+        .with('source', db.user.where({ Active }).select('Id'))
+        .withSql(
+          'found',
+          (t) => ({ Id: t.integer() }),
+          () => readSource,
+        )
+        .from('found')
+        .select('Id');
+
+    const q = db.user
+      .whereIn('Id', byActive(true))
+      .whereNotIn('Id', db.user.whereIn('Id', byActive(false)).select('Id'));
+
+    expect(await q.pluck('Id')).toEqual([ids[0]]);
+  });
+
+  it('should reject writes and required records in CTEs of a deeply nested query', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const nest = (q: any) => {
+      const found = db.user.with('found', q).from('found').select('Id');
+      return db.user.whereIn('Id', db.user.whereIn('Id', found).select('Id'));
+    };
+    const message = "in a sub-query's `WITH` clause";
+
+    expect(() => nest(db.user.find(1).select('Id')).toSQL()).toThrow(message);
+    expect(() =>
+      nest(
+        db.user
+          .where({ Id: 1 })
+          .select('Id')
+          .afterDelete(['Id'], () => {})
+          .delete(),
+      ).toSQL(),
+    ).toThrow(message);
+
+    await expect(
+      nest(db.user.where({ Id: 1 }).select('Id').delete()),
+    ).rejects.toThrow('data-modifying statement must be at the top level');
+  });
+
   it('should read a renamed union column through a second CTE', () => {
     const q = db.user
       .with('u', () =>
@@ -261,6 +465,8 @@ describe('cte', () => {
 });
 
 describe('withRecursive', () => {
+  useTestDatabase();
+
   it('should work with custom sql statements', () => {
     const q = db.user
       .withRecursive(
@@ -330,6 +536,29 @@ describe('withRecursive', () => {
       `,
       [1],
     );
+  });
+
+  it('should work inside of another CTE', async () => {
+    await db.user.insertMany([
+      { ...UserData, Name: 'first' },
+      { ...UserData, Name: 'second' },
+    ]);
+
+    const names = db.user
+      .withRecursive(
+        'rec',
+        db.user.select('Name').where({ Name: 'first' }),
+        (q) => q.from('rec').select('Name').where({ Name: 'none' }),
+      )
+      .from('rec')
+      .select('Name');
+
+    const q = db.user
+      .with('other', db.user.select('Id'))
+      .with('names', names)
+      .from('names');
+
+    expect(await q).toEqual([{ Name: 'first' }]);
   });
 });
 

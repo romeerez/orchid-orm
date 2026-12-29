@@ -153,7 +153,8 @@ query and returns those values immediately.
 ## $prepare
 
 `$prepare` creates a reusable prepared query. SQL is built lazily on the first
-call and reused by later calls, avoiding repeated query construction.
+call and reused by later calls, avoiding repeated query construction. It is built
+again when the default schema of [$withOptions](#withoptions) changes.
 
 ```ts
 const findUsers = db.$prepare(() => db.user.where({ active: true }));
@@ -178,6 +179,9 @@ All parameter properties are required and cannot include `undefined`.
 Values closed over by the callback are static: the value is captured when
 `$prepare` is called and cannot be supplied to the returned executor. Use
 prepared parameters for values that vary per call.
+
+The callback of dynamic SQL, such as `sql(() => ...)`, runs only when the SQL is
+built, not on each call.
 
 The Bun SQL adapter does not support preparing individual queries, so `$prepare`
 does not prepare database statements when using Bun. To prepare statements

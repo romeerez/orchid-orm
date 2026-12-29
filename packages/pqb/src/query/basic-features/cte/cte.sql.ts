@@ -1,12 +1,17 @@
 import { emptyObject, RecordUnknown, setFreeAlias } from '../../../utils';
 import { Expression } from '../../expressions/expression';
-import { toSql, ToSQLCtx } from '../../sql/to-sql';
+import { toSql, ToSQLCtx, ToSQLQuery, TopToSqlCtx } from '../../sql/to-sql';
 import { QueryData, WithItems } from '../../query-data';
 import { Column } from '../../../columns';
 import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-sql';
 import { moveMutativeQueryToCteBase } from './move-mutative-query-to-cte-base.sql';
 import { setMoveMutativeQueryToCte } from '../../../columns/operators';
-import { getSqlText, SingleSql, SingleSqlItem } from '../../sql/sql';
+import {
+  getSqlText,
+  quoteTableWithSchema,
+  SingleSql,
+  SingleSqlItem,
+} from '../../sql/sql';
 
 export interface WithDataItem {
   table: string;
@@ -26,8 +31,6 @@ export interface CteItem {
   q?: SubQueryForSql;
   // sql
   s?: Expression;
-  // prepend: false by default
-  p?: boolean;
 }
 
 export interface CteOptions {
@@ -37,17 +40,66 @@ export interface CteOptions {
   notMaterialized?: true;
 }
 
+interface DeclaredCte {
+  // The CTE is visible to CTEs that have a greater index in `append`.
+  // The order starts at `Infinity`. A CTE inserted before another one gets that CTE's index minus one.
+  order: number;
+  // is set for a CTE from `with`
+  item?: CteItem;
+}
+
 export interface TopCTE {
+  // names that a new CTE can't have
   names: RecordUnknown;
+  // CTEs by name
+  declared: Map<string, DeclaredCte>;
+  // index in `append` of the CTE that is being built
+  current?: number;
+  // `WITH RECURSIVE`: all CTEs are visible to each other
+  recursive?: boolean;
   stack: string[][];
   append: string[][];
 }
 
 const newTopCte = (ctx: ToSQLCtx): TopCTE => ({
   names: { ...ctx.q.withShapes, ...ctx.q.joinedShapes },
+  declared: new Map(),
   stack: [],
   append: [],
 });
+
+/** Finds a CTE with this name that is visible to the SQL that is being built. */
+const findDeclaredCte = (
+  ctx: ToSQLCtx,
+  name: string,
+): DeclaredCte | undefined => {
+  let parent: TopToSqlCtx | undefined = ctx;
+  let top: TopToSqlCtx;
+  do {
+    top = parent;
+    if (top.topCTE) {
+      const { declared, current, recursive } = top.topCTE;
+      const cte = declared.get(name);
+      if (cte && (recursive || current === undefined || cte.order < current)) {
+        return cte;
+      }
+    }
+    // a raw SQL expression can have no parent context
+    parent = top.topCtx as TopToSqlCtx | undefined;
+  } while (parent && parent !== top);
+
+  return;
+};
+
+/** Checks if a CTE with this name is visible to the SQL that is being built. */
+export const isDeclaredCte = (ctx: ToSQLCtx, name: string): boolean =>
+  !!findDeclaredCte(ctx, name);
+
+/** Quotes the source table, omitting the default schema for a visible CTE. */
+export const quoteSourceTable = (ctx: ToSQLCtx, query: ToSQLQuery): string =>
+  query.q.schema === null && isDeclaredCte(ctx, query.table as string)
+    ? `"${query.table}"`
+    : quoteTableWithSchema(query);
 
 export const getTopCteSize = ({
   topCtx: { topCTE },
@@ -66,12 +118,46 @@ export const setTopCteSize = ({ topCtx }: ToSQLCtx, size?: number) => {
 export const ctesToSql = (ctx: ToSQLCtx, ctes?: WithItems): void => {
   if (!ctes) return;
 
+  // The main query collects CTEs from its direct sub-queries. Deeper queries have their own `WITH`.
+  // A direct sub-query has its own `WITH` too when a deeper query that is already built has a CTE with the same name:
+  // in the main query, this CTE would hide a table with this name from the deeper query.
+  let main: TopToSqlCtx = ctx;
+  while (main.topCtx && main.topCtx !== main) main = main.topCtx;
+  if (
+    !ctx.topCtx.collectsSubQueryCtes ||
+    (ctx !== ctx.topCtx &&
+      ctes.some(({ n }) => main.localCteNames?.has(n as string)))
+  ) {
+    // the same CTE may already be visible in an enclosing query
+    ctes = ctes.filter(
+      (item) =>
+        typeof item.n !== 'string' ||
+        findDeclaredCte(ctx, item.n)?.item !== item,
+    );
+    if (!ctes.length) return;
+
+    for (const { n } of ctes) {
+      (main.localCteNames ??= new Set()).add(n as string);
+    }
+
+    ctx = { ...ctx, topCtx: ctx };
+  }
+
+  const topCTE = (ctx.topCtx.topCTE ??= newTopCte(ctx));
   for (const item of ctes) {
-    const place = item.p ? 'before' : 'after';
+    if (item.o?.recursive) topCTE.recursive = true;
+    // only `WITH RECURSIVE` allows to refer to a CTE that is declared later
+    if (typeof item.n === 'string') {
+      topCTE.declared.set(item.n, { order: Infinity, item });
+    }
+  }
+
+  for (const item of ctes) {
+    // CTEs of a query that is in a CTE itself go before that CTE
     if (ctx !== ctx.topCtx && item.q?.q.type) {
-      addTopCte(place, ctx, item.q, item.q.q.type, item.n);
+      addTopCte('before', ctx, item.q, item.q.q.type, item.n);
     } else {
-      addTopCteInternal(place, ctx, item, item.q?.q.type);
+      addTopCteInternal('before', ctx, item, item.q?.q.type);
     }
   }
 };
@@ -109,7 +195,7 @@ export const cteToSqlGiveAs = (
   const o = item.o ?? (emptyObject as CteOptions);
   return {
     as,
-    sql: `${o.recursive ? 'RECURSIVE ' : ''}"${as}"${
+    sql: `"${as}"${
       o.columns ? `(${o.columns.map((x) => `"${x}"`).join(', ')})` : ''
     } AS ${
       o.materialized
@@ -214,18 +300,32 @@ const addTopCteInternal = (
 ) => {
   const topCTE = (ctx.topCtx.topCTE ??= newTopCte(ctx));
 
-  const target =
-    (place === 'before' && topCTE.stack[topCTE.stack.length - 1]) ||
-    (topCTE.append[topCTE.append.length] = []);
+  const { append, stack, declared, current } = topCTE;
+
+  let target = place === 'before' && stack[stack.length - 1];
+  if (!target) {
+    append.push((target = []));
+    topCTE.current = append.length - 1;
+  }
+  const index = topCTE.current as number;
 
   const prepend: string[] = [];
-  topCTE.stack.push(prepend);
+  stack.push(prepend);
 
   const sql = cteToSql(ctx, item, type, dontAddTableHook); // more ctes can be appended here
 
   target.push(...prepend, sql);
 
-  topCTE.stack.pop();
+  stack.pop();
+
+  if (typeof item.n === 'string') {
+    // with the same index as the current CTE, it goes before that CTE and is visible to it
+    declared.set(item.n, {
+      order: index === current ? index - 1 : index,
+      item: declared.get(item.n)?.item,
+    });
+  }
+  topCTE.current = current;
 };
 
 export const addWithToSql = (
@@ -233,13 +333,22 @@ export const addWithToSql = (
   sql: SingleSql,
   isSubSql?: boolean,
 ): void => {
-  if (!isSubSql && ctx.topCtx.topCTE?.append.length) {
+  const { topCTE, cteHooks } = isSubSql ? (ctx as TopToSqlCtx) : ctx.topCtx;
+  if (topCTE?.append.length) {
+    // only the main query can return the data for hooks and checks
+    if (isSubSql && cteHooks) {
+      throw new Error(
+        "Cannot run `after` hooks or check for missing records in a sub-query's `WITH` clause",
+      );
+    }
+
     const sqls: string[] = [];
-    for (const append of ctx.topCtx.topCTE.append) {
+    for (const append of topCTE.append) {
       sqls.push(...append);
     }
 
-    sql.text = 'WITH ' + sqls.join(', ') + ' ' + sql.text;
+    const recursive = topCTE.recursive ? 'RECURSIVE ' : '';
+    sql.text = `WITH ${recursive}${sqls.join(', ')} ${sql.text}`;
   }
 };
 

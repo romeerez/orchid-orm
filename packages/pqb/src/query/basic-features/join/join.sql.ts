@@ -26,11 +26,11 @@ import { SubQueryForSql } from '../../internal-features/sub-query/sub-query-for-
 import {
   getQueryRelationAliasForAs,
   quoteFromWithSchema,
-  quoteTableWithSchema,
   requireTableOrStringFrom,
 } from '../../sql/sql';
 import { getQuerySchema } from '../storage/storage';
 import { fromExpressionToSql } from '../from/from-expression.sql';
+import { quoteSourceTable } from '../cte/cte.sql';
 import { SelectItem } from '../select/select.sql';
 import { ColumnsShape } from '../../../columns';
 import { getColumnCastType } from '../../../columns/column.utils';
@@ -482,7 +482,7 @@ const getArgQueryTarget = (
     };
   } else {
     const aliasToAdd = getQueryRelationAliasForAs(first, joinQuery.as);
-    let target = quotedFrom || quoteTableWithSchema(first);
+    let target = quotedFrom || quoteSourceTable(ctx, first);
     if (aliasToAdd) {
       joinAs = aliasToAdd;
       target += ` ${aliasToAdd}`;

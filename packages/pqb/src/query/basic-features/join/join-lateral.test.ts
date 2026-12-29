@@ -242,6 +242,23 @@ describe('joinLateral', () => {
     );
   });
 
+  it('should join different `with` queries by their names', async () => {
+    await db.user.insertMany([
+      { ...UserData, Name: 'first' },
+      { ...UserData, Name: 'second' },
+    ]);
+
+    const q = db.user
+      .with('one', db.user.where({ Name: 'first' }).select('Name'))
+      .with('two', db.user.where({ Name: 'second' }).select('Name'))
+      .joinLateral('one', (q) => q.as('a'))
+      .joinLateral('two', (q) => q.as('b'))
+      .select({ a: 'a.Name', b: 'b.Name' })
+      .limit(1);
+
+    expect(await q).toEqual([{ a: 'first', b: 'second' }]);
+  });
+
   it('should make joined columns nullable for leftJoinLateral', () => {
     const q = db.user
       .leftJoinLateral(db.message.as('m'), (q) => q)

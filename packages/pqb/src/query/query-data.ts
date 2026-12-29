@@ -185,7 +185,8 @@ export interface QueryData
   // columns of values joined under source column keys: conditions refer to the source columns by these keys,
   // aggregate arguments and the query's ORDER BY refer to the values
   valuesJoinedUnderColumns?: { [K: string]: Column };
-  schema?: QuerySchema;
+  // `null` is for a query that reads a CTE instead of its table: the default schema isn't added to the name of the CTE.
+  schema?: QuerySchema | null;
   select?: SelectItem[];
   selectCache?: { sql: string; aliases: string[] };
   selectAllColumns?: SelectAllColumn[];

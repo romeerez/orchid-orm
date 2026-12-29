@@ -1456,6 +1456,16 @@ describe('hasAndBelongsToMany update', () => {
       );
     });
 
+    it('should not add the default schema to names of CTEs', async () => {
+      const userId = await db.user.get('Id').create(UserData);
+
+      await db.$withOptions({ schema: 'other' }, async () => {
+        await db.user.find(userId).update({ chats: { create: [ChatData] } });
+      });
+
+      expect(await db.chat.whereExists('users', (q) => q).count()).toBe(1);
+    });
+
     it('should create related records in upsert update branch', async () => {
       const userId = await db.user.get('Id').create(UserData);
 

@@ -134,7 +134,7 @@ export const quoteTableWithSchemaAndAlias = (query: ToSQLQuery): string => {
 };
 
 export const quoteFromWithSchema = (
-  schema: QuerySchema | undefined,
+  schema: QuerySchema | null | undefined,
   table: string,
 ): string => {
   const s = typeof schema === 'function' ? schema() : schema;

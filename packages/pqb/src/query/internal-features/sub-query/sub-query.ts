@@ -18,9 +18,10 @@ export const resolveSubQueryCallback = (
 ): ToSQLQuery => {
   let base;
   // `with` can pass a generic `qb` here, it has no table.
+  // A join by the name of a CTE passes a query that has a table, but shares `internal` with `qb`.
   // Do not memoize anything into `internal` of a common `qb`,
   // because it is common and will be re-used.
-  if (q.table) {
+  if (q.table && q.internal !== q.qb.internal) {
     base = q.internal.callbackArg;
     if (!base) {
       base = Object.create(q.baseQuery) as Query;

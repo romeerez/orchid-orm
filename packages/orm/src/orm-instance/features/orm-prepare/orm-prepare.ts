@@ -2,7 +2,9 @@ import { Expression, Query } from 'pqb';
 import {
   Column,
   emptyObject,
+  getClonedQueryData,
   type ExpressionData,
+  type QueryData,
   type QueryThen,
   type SingleSql,
   type Sql,
@@ -31,6 +33,7 @@ export interface OrmPrepareMethods {
   /**
    * Creates a query executor that builds SQL once on its first execution and
    * reuses it as a driver prepared statement afterwards.
+   * SQL is built again when the default schema of `$withOptions` changes.
    *
    * Values closed over by `callback` are static: they are captured when the
    * prepared query is defined. Use `Params` for values that change per call.
@@ -112,24 +115,33 @@ export const ormPrepare = (): OrmPrepareMethods['$prepare'] => {
   return ((callback) => {
     const query = callback(createPreparedParams());
     const emptyParams: Record<string, unknown> = {};
-    let prepared: { query: Query; sql: Sql } | undefined;
+    let prepared:
+      | { sql: Sql; q: QueryData; schema: string | undefined }
+      | undefined;
 
-    return (params?: Record<string, unknown>) => {
-      let cached: { query: Query; sql: Sql };
-      if (prepared) {
-        cached = prepared;
-      } else {
-        const sql = query.toSQL();
-        cached = {
-          query: Object.create(query) as Query,
-          sql,
-        };
-        prepared = cached;
+    return async (params?: Record<string, unknown>) => {
+      const { asyncStorage } = query.internal;
+      const state = asyncStorage.getStore();
+      const schema =
+        typeof state?.schema === 'function' ? state.schema() : state?.schema;
+
+      // Keep SQL only for the last schema: there can be a schema per tenant.
+      if (!prepared || prepared.schema !== schema) {
+        // a schema function could return another schema for SQL
+        const sql = state
+          ? asyncStorage.run({ ...state, schema }, () => query.toSQL())
+          : query.toSQL();
+        const q = getClonedQueryData(query.q);
+        // building SQL again replaces `before` hooks in the original objects
+        q.dynamicBefore = q.dynamicBefore?.map(({ before }) => ({ before }));
+        prepared = { sql, q, schema };
       }
+      const { sql, q } = prepared;
 
-      const executionQuery = Object.create(cached.query) as Query;
+      const executionQuery = Object.create(query) as Query;
+      executionQuery.q = q;
       Object.defineProperty(executionQuery, 'toSQL', {
-        value: () => prepareSql(cached.sql, params ?? emptyParams),
+        value: () => prepareSql(sql, params ?? emptyParams),
       });
       return executionQuery.then();
     };

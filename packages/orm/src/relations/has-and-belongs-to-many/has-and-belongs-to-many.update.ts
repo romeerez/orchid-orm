@@ -253,7 +253,7 @@ export const nestedUpdateAdd = (
     joinQuery,
     (as) => {
       mainQuery.q.from = as;
-      mainQuery.q.schema = undefined;
+      mainQuery.q.schema = null;
       mainQuery.q.as = undefined;
     },
     onAppended,
@@ -302,7 +302,7 @@ export const nestedUpdateDisconnect = (
 
   _appendQuery(querySelf, joinQuery, (as) => {
     mainQuery.q.from = as;
-    mainQuery.q.schema = undefined;
+    mainQuery.q.schema = null;
     mainQuery.q.as = undefined;
   });
 };
@@ -375,7 +375,7 @@ export const nestedUpdateDelete = (
     () => {},
     (as) => {
       relatedRows.q.from = as;
-      relatedRows.q.schema = undefined;
+      relatedRows.q.schema = null;
       relatedRows.q.as = undefined;
 
       for (let i = 0; i < relatedValues.length; i++) {
@@ -386,7 +386,7 @@ export const nestedUpdateDelete = (
 
   _appendQuery(querySelf, joinQuery, (as) => {
     mainQuery.q.from = as;
-    mainQuery.q.schema = undefined;
+    mainQuery.q.schema = null;
     mainQuery.q.as = undefined;
   });
 };
@@ -456,7 +456,7 @@ export const nestedUpdateUpdate = (
 
       _appendQuery(querySelf, relatedUpdateQuery, (as) => {
         mainQuery.q.from = as;
-        mainQuery.q.schema = undefined;
+        mainQuery.q.schema = null;
         mainQuery.q.as = undefined;
       });
     }
@@ -506,12 +506,12 @@ export const nestedUpdateCreate = (
     relatedCreateQuery,
     (as) => {
       mainQuery.q.from = as;
-      mainQuery.q.schema = undefined;
+      mainQuery.q.schema = null;
       mainQuery.q.as = undefined;
     },
     (as) => {
       joinRows.q.from = as;
-      joinRows.q.schema = undefined;
+      joinRows.q.schema = null;
       joinRows.q.as = undefined;
 
       for (let i = 0; i < relatedValues.length; i++) {
@@ -571,7 +571,7 @@ export const nestedUpdateSet = (
 
   _appendQuery(querySelf, deleteQuery, (as) => {
     mainQuery.q.from = as;
-    mainQuery.q.schema = undefined;
+    mainQuery.q.schema = null;
     mainQuery.q.as = undefined;
   });
 
