@@ -7,21 +7,24 @@ import { Db } from 'pqb';
 
 export function transaction<Result>(
   this: { $qb: Db },
-  fn: () => Promise<Result>,
+  fn: () => PromiseLike<Result>,
 ): Promise<Result>;
 export function transaction<Result>(
   this: { $qb: Db },
   options: IsolationLevel | TransactionOptions,
-  fn: () => Promise<Result>,
+  fn: () => PromiseLike<Result>,
 ): Promise<Result>;
 export function transaction<Result>(
   this: { $qb: Db },
-  fnOrOptions: IsolationLevel | TransactionOptions | (() => Promise<Result>),
-  fn?: () => Promise<Result>,
+  fnOrOptions:
+    | IsolationLevel
+    | TransactionOptions
+    | (() => PromiseLike<Result>),
+  fn?: () => PromiseLike<Result>,
 ): Promise<Result> {
   return this.$qb.transaction(
     fnOrOptions as IsolationLevel,
-    fn as () => Promise<Result>,
+    fn as () => PromiseLike<Result>,
   );
 }
 

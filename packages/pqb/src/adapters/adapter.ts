@@ -216,7 +216,7 @@ export interface Adapter {
   transaction<T>(
     asyncStorage: AsyncStateStorage | undefined,
     options: AdapterTransactionOptions | undefined,
-    cb: (adapter: TransactionAdapter) => Promise<T>,
+    cb: (adapter: TransactionAdapter) => PromiseLike<T>,
   ): Promise<T>;
 
   // close connection
@@ -461,7 +461,7 @@ export class AdapterClass implements Adapter {
   transaction<T>(
     asyncStorage: AsyncStateStorage | undefined,
     options: AdapterTransactionOptions | undefined,
-    cb: (adapter: TransactionAdapter) => Promise<T>,
+    cb: (adapter: TransactionAdapter) => PromiseLike<T>,
   ): Promise<T> {
     return transaction(
       asyncStorage,
@@ -602,7 +602,7 @@ export class TransactionAdapterClass implements TransactionAdapter {
   async transaction<T>(
     asyncStorage: AsyncStateStorage | undefined,
     options: AdapterTransactionOptions | undefined,
-    cb: (adapter: TransactionAdapter) => Promise<T>,
+    cb: (adapter: TransactionAdapter) => PromiseLike<T>,
   ): Promise<T> {
     return transaction(
       asyncStorage,
@@ -810,7 +810,7 @@ const transaction = <T>(
   driverAdapter: DriverAdapter,
   poolOrClient: Pool | Client,
   options: AdapterTransactionOptions | undefined,
-  cb: (adapter: TransactionAdapter) => Promise<T>,
+  cb: (adapter: TransactionAdapter) => PromiseLike<T>,
   transactionAdapter?: TransactionAdapter,
 ): Promise<T> => {
   const sql = {
@@ -843,6 +843,9 @@ const transaction = <T>(
     if (log && sql.text) log.afterQuery(sql, ctx.logData);
     if (log) ctx.logData = log.beforeQuery(commitSql);
 
+    // Resolve lazy queries inside the storage scope, where their then runs.
+    const runCallback = () => Promise.resolve(cb(transactionAdapter));
+
     if (state?.transactionAdapter || !asyncStorage) {
       const parentTransactionId = state?.transactionId;
       const parentTransactionRole = state?.transactionRole;
@@ -864,7 +867,7 @@ const transaction = <T>(
         return await (nestedSqlSession
           ? (asyncStorage as AsyncStateStorage).run(
               { ...state, nestedSqlSession },
-              () => cb(transactionAdapter),
+              runCallback,
             )
           : cb(transactionAdapter));
       } finally {
@@ -888,7 +891,7 @@ const transaction = <T>(
       transactionSetConfig: options?.setConfig,
     };
 
-    return asyncStorage.run(ctx.state, () => cb(transactionAdapter));
+    return asyncStorage.run(ctx.state, runCallback);
   };
 
   let nestedSqlSession: SqlSessionScope | undefined;

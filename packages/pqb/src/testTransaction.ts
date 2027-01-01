@@ -404,7 +404,7 @@ class TestTransactionAdapter implements TransactionAdapter {
   transaction<T>(
     asyncStorage: AsyncStateStorage | undefined,
     options: AdapterTransactionOptions | undefined,
-    cb: (adapter: TransactionAdapter) => Promise<T>,
+    cb: (adapter: TransactionAdapter) => PromiseLike<T>,
   ): Promise<T> {
     const start = levelStarts.get(cb);
     if (start?.trx === this.trx) {
@@ -442,7 +442,7 @@ class TestTransactionAdapter implements TransactionAdapter {
   private startTransaction<T>(
     asyncStorage: AsyncStateStorage | undefined,
     options: AdapterTransactionOptions | undefined,
-    cb: (adapter: TransactionAdapter) => Promise<T>,
+    cb: (adapter: TransactionAdapter) => PromiseLike<T>,
     start: TestTransactionLevel | undefined,
   ): Promise<T> {
     if (this.root) return this.adapter.transaction(asyncStorage, options, cb);
