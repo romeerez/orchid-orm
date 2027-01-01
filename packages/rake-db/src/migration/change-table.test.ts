@@ -1641,6 +1641,75 @@ describe('changeTable', () => {
         );
       });
 
+      it('should use assignment casting when narrowing varchar array elements', async () => {
+        await testUpAndDown(
+          () =>
+            db.changeTable('table', (t) => ({
+              tags: t.change(t.array(t.text()), t.array(t.varchar(3))),
+              aliases: t.change(t.array(t.varchar(8)), t.array(t.string(3))),
+              nested: t.change(
+                t.array(t.array(t.varchar())),
+                t.array(t.array(t.varchar(3))),
+              ),
+            })),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE varchar(3)[] USING "tags"::text[],
+                ALTER COLUMN "aliases" TYPE varchar(3)[] USING "aliases"::text[],
+                ALTER COLUMN "nested" TYPE varchar(3)[][] USING "nested"::text[]
+            `),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE text[] USING "tags"::text[]::text[],
+                ALTER COLUMN "aliases" TYPE varchar(8)[] USING "aliases"::text[],
+                ALTER COLUMN "nested" TYPE varchar[][] USING "nested"::text[]::varchar[][]
+            `),
+        );
+      });
+
+      it('should use assignment casting when rollback narrows varchar array elements', async () => {
+        await testUpAndDown(
+          () =>
+            db.changeTable('table', (t) => ({
+              tags: t.change(t.array(t.varchar(3)), t.array(t.varchar())),
+            })),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE varchar[] USING "tags"::text[]::varchar[]
+            `),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE varchar(3)[] USING "tags"::text[]
+            `),
+        );
+      });
+
+      it('should preserve explicitly requested casts for varchar array elements', async () => {
+        await testUpAndDown(
+          () =>
+            db.changeTable('table', (t) => ({
+              tags: t.change(t.array(t.text()), t.array(t.varchar(3)), {
+                usingUp: t.sql`tags::varchar(3)[]`,
+                usingDown: t.sql`tags::text[]`,
+              }),
+            })),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE varchar(3)[] USING tags::varchar(3)[]
+            `),
+          () =>
+            expectSql(`
+              ALTER TABLE "table"
+                ALTER COLUMN "tags" TYPE text[] USING tags::text[]
+            `),
+        );
+      });
+
       it('should change column type with custom name', async () => {
         await testUpAndDown(
           () =>
