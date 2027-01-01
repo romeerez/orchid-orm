@@ -1055,6 +1055,43 @@ describe('hasMany create', () => {
       });
     };
 
+    it.each([100, 101])(
+      'should keep connectOrCreate results aligned in a batch of %i',
+      async (count) => {
+        const ChatId = await db.chat.get('IdOfChat').create(ChatData);
+        const existing = await db.message.create({
+          ...MessageData,
+          ChatId,
+          Text: 'existing',
+        });
+        const titles = [
+          'existing',
+          ...Array.from({ length: count - 1 }, (_, i) => `new ${i}`),
+        ];
+
+        const users = await db.user.createMany(
+          titles.map((Text) => ({
+            ...UserData,
+            messages: {
+              connectOrCreate: [
+                { where: { Text }, create: { ...MessageData, ChatId, Text } },
+              ],
+            },
+          })),
+        );
+
+        const messages = await db.message.select('Id', 'AuthorId', 'Text');
+        const byText = new Map(
+          messages.map((message) => [message.Text, message]),
+        );
+        expect(messages).toHaveLength(titles.length);
+        expect(byText.get('existing')?.Id).toBe(existing.Id);
+        expect(titles.map((title) => byText.get(title)?.AuthorId)).toEqual(
+          users.map((user) => user.Id),
+        );
+      },
+    );
+
     it('should support connect or create in batch create', async () => {
       await testConnectOrCreateInCreateMany(1);
     });
@@ -1064,6 +1101,58 @@ describe('hasMany create', () => {
 
       it('should use a multi-query strategy when inserting too many records', async () => {
         await testConnectOrCreateInCreateMany(3);
+      });
+
+      it('should keep direct creates when all connectOrCreate lookups find a record', async () => {
+        const ChatId = await db.chat.get('IdOfChat').create(ChatData);
+        const existing = await db.message.create({
+          ...MessageData,
+          ChatId,
+          Text: 'existing',
+        });
+        const another = await db.message.create({
+          ...MessageData,
+          ChatId,
+          Text: 'another',
+        });
+        const users = await db.user.createMany([
+          {
+            ...UserData,
+            messages: {
+              create: [{ ...MessageData, ChatId, Text: 'direct' }],
+              connectOrCreate: [
+                {
+                  where: { Text: 'existing' },
+                  create: { ...MessageData, ChatId, Text: 'existing' },
+                },
+              ],
+            },
+          },
+          {
+            ...UserData,
+            messages: {
+              connectOrCreate: [
+                {
+                  where: { Text: 'another' },
+                  create: { ...MessageData, ChatId, Text: 'another' },
+                },
+              ],
+            },
+          },
+        ]);
+        expect(await db.message.count()).toBe(3);
+        expect(
+          await db.user
+            .queryRelated('messages', users[0])
+            .order('Text')
+            .pluck('Text'),
+        ).toEqual(['direct', 'existing']);
+        expect(
+          await db.user.queryRelated('messages', users[1]).pluck('Id'),
+        ).toEqual([another.Id]);
+        expect(await db.message.find(existing.Id).get('AuthorId')).toBe(
+          users[0].Id,
+        );
       });
     });
 

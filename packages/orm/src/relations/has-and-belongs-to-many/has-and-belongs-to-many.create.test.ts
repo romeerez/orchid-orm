@@ -859,6 +859,89 @@ describe('hasAndBelongsToMany create', () => {
       it('should use a multi-query strategy when inserting too many records', async () => {
         await testConnectOrCreateMany(4);
       });
+
+      it('should keep direct creates when all connectOrCreate lookups find a record', async () => {
+        const existing = await db.chat.create({
+          ...ChatData,
+          Title: 'existing',
+        });
+        const connectOrCreate = [
+          {
+            where: { Title: 'existing' },
+            create: { ...ChatData, Title: 'existing' },
+          },
+        ];
+        const users = await db.user.createMany([
+          {
+            ...UserData,
+            chats: {
+              create: [{ ...ChatData, Title: 'direct' }],
+              connectOrCreate,
+            },
+          },
+          {
+            ...UserData,
+            chats: { connectOrCreate },
+          },
+        ]);
+        expect(await db.chat.count()).toBe(2);
+        expect(
+          await db.user
+            .queryRelated('chats', users[0])
+            .order('Title')
+            .pluck('Title'),
+        ).toEqual(['direct', 'existing']);
+        expect(
+          await db.user.queryRelated('chats', users[1]).pluck('IdOfChat'),
+        ).toEqual([existing.IdOfChat]);
+      });
+
+      it('should keep connectOrCreate results aligned after fully connected parents', async () => {
+        const existing = await db.chat.create({
+          ...ChatData,
+          Title: 'existing',
+        });
+        const connectOrCreate = (...titles: string[]) =>
+          titles.map((Title) => ({
+            where: { Title },
+            create: { ...ChatData, Title },
+          }));
+        const users = await db.user.createMany([
+          {
+            ...UserData,
+            chats: { connectOrCreate: connectOrCreate('existing') },
+          },
+          {
+            ...UserData,
+            chats: { create: [{ ...ChatData, Title: 'direct' }] },
+          },
+          {
+            ...UserData,
+            chats: { connectOrCreate: connectOrCreate('missing', 'existing') },
+          },
+          {
+            ...UserData,
+            chats: { connectOrCreate: connectOrCreate('existing') },
+          },
+        ]);
+
+        expect(await db.chat.count()).toBe(3);
+        expect(
+          await db.user.queryRelated('chats', users[0]).pluck('IdOfChat'),
+        ).toEqual([existing.IdOfChat]);
+        expect(
+          await db.user.queryRelated('chats', users[1]).pluck('Title'),
+        ).toEqual(['direct']);
+        expect(
+          await db.user
+            .queryRelated('chats', users[2])
+            .order('Title')
+            .pluck('Title'),
+        ).toEqual(['existing', 'missing']);
+        expect(
+          await db.user.queryRelated('chats', users[3]).pluck('IdOfChat'),
+        ).toEqual([existing.IdOfChat]);
+      });
     });
 
     it('should support connect or create many using `on`', async () => {

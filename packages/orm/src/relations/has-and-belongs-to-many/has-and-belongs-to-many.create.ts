@@ -567,51 +567,27 @@ export const nestedInsert = ({
     }
 
     let connectOrCreateI = 0;
-    items.length = 0;
-    for (const item of data) {
-      if (item[1].connectOrCreate) {
-        const length = item[1].connectOrCreate.length;
-        connectOrCreateI += length;
-        for (let i = length; i > 0; i--) {
-          if (!connectOrCreated[connectOrCreateI - i]) {
-            items.push(item);
-            break;
-          }
-        }
-      } else if (item[1].create) {
-        items.push(item);
+    const recordsToCreate: RecordUnknown[] = [];
+    for (const [, { create, connectOrCreate }] of data) {
+      if (create) {
+        recordsToCreate.push(...create);
       }
-    }
 
-    connectOrCreateI = 0;
-    let created: RecordUnknown[];
-    if (items.length) {
-      const records: RecordUnknown[] = [];
-
-      for (const [, { create, connectOrCreate }] of items as [
-        unknown,
-        NestedInsertManyItems,
-      ][]) {
-        if (create) {
-          records.push(...create);
-        }
-
-        if (connectOrCreate) {
-          for (const item of connectOrCreate) {
-            if (!connectOrCreated[connectOrCreateI++]) {
-              records.push(item.create);
-            }
+      if (connectOrCreate) {
+        for (const item of connectOrCreate) {
+          if (!connectOrCreated[connectOrCreateI++]) {
+            recordsToCreate.push(item.create);
           }
         }
       }
-
-      created = (await _queryCreateMany(
-        t.select(...throughPrimaryKeys),
-        records,
-      )) as never;
-    } else {
-      created = [];
     }
+
+    const created: RecordUnknown[] = recordsToCreate.length
+      ? ((await _queryCreateMany(
+          t.select(...throughPrimaryKeys),
+          recordsToCreate,
+        )) as never)
+      : [];
 
     const allKeys = data as unknown as [
       selfData: RecordUnknown,
@@ -651,7 +627,7 @@ export const nestedInsert = ({
           createI += len;
         }
         if (item.connectOrCreate) {
-          const arr: RecordUnknown[] = [];
+          const arr = item.create ? allKeys[index][1] : [];
           allKeys[index][1] = arr;
 
           const len = item.connectOrCreate.length;
