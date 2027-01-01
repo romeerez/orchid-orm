@@ -33,7 +33,8 @@ export class BooleanColumn<Schema extends ColumnSchemaConfig> extends Column {
     let instance = this._instanceSkipValueToArray;
     if (!instance) {
       instance = this._instanceSkipValueToArray = Object.create(this.instance);
-      instance!.data.skipValueToArray = true;
+      // `data` must not be shared with the prototype instance
+      instance!.data = { ...instance!.data, skipValueToArray: true };
     }
     return instance!;
   }
