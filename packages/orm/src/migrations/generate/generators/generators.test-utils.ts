@@ -11,6 +11,7 @@ import {
   ChangeCallback,
   promptSelect,
   createMigrationInterface,
+  introspectDbSchema,
   migrate,
   RakeDbConfig,
 } from 'rake-db';
@@ -246,6 +247,44 @@ const act = (args: string[] = []) => {
 const assert = {
   migration(code?: string) {
     expect(asMock(fs.writeFile).mock.calls[0]?.[1]).toBe(code);
+  },
+  /**
+   * Applies the generated migration, rolls it back as `db rollback` does, and checks that the introspected schema is the same as before.
+   * Roles and default privileges are not compared.
+   * Requires `prepareDb`, whose transaction reverts the changes.
+   */
+  async rollback() {
+    const { adapters, config } = getArranged();
+    const adapter = adapters[0];
+    if (!adapter.isInTransaction()) {
+      throw new Error('`assert.rollback` requires `prepareDb`');
+    }
+
+    const code = asMock(fs.writeFile).mock.calls[0][1] as string;
+
+    const changes: ChangeCallback<unknown>[] = [];
+    new Function('change', code.replace(/^import .*$/m, ''))(
+      (fn: ChangeCallback<unknown>) => changes.push(fn),
+    );
+
+    const introspect = () =>
+      introspectDbSchema(adapter, {
+        rls: true,
+        loadGrants: true,
+        loadViews: true,
+      });
+    const getDb = (up: boolean) =>
+      createMigrationInterface(adapter, up, config).getDb(config.columnTypes);
+
+    const before = await introspect();
+
+    const upDb = getDb(true);
+    for (const change of changes) await change(upDb, true);
+    expect(await introspect()).not.toEqual(before);
+
+    const downDb = getDb(false);
+    for (const change of changes.reverse()) await change(downDb, false);
+    expect(await introspect()).toEqual(before);
   },
   report(...logs: string[]) {
     const calls = asMock(getArranged().config.logger?.log).mock.calls[0][0];

@@ -7,7 +7,7 @@ import {
   QuerySchema,
 } from 'pqb/internal';
 import { RakeDbAst } from '../ast';
-import { interpolateSqlValues } from './migration.utils';
+import { interpolateSqlValues, viewDefinitionToSql } from './migration.utils';
 import { getSchemaAndTableFromName } from '../common';
 
 export const createView = async (
@@ -80,7 +80,7 @@ const astToQuery = (ast: RakeDbAst.View): SingleSql => {
       sql.push(`WITH ( ${list.join(', ')} )`);
     }
 
-    sql.push(`AS (${ast.sql.toSQL({ values })})`);
+    sql.push(`AS (${viewDefinitionToSql(ast.sql, values)})`);
   } else {
     sql.push('DROP VIEW');
 

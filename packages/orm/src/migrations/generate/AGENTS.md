@@ -72,6 +72,10 @@ outside of one and only verifies the migration in a transaction. Test a query
 that the generator sends to the database both ways, using `commitDb` instead of
 `prepareDb` to run the generator outside of a transaction.
 
+Verification does not cover rollback. Call `assert.rollback` in tests of changes
+whose order matters or that restore a dropped item. It requires `prepareDb`, and
+it doesn't see changes of roles and default privileges.
+
 The set of casts depends on the PostgreSQL version, such as `bytea` to `uuid`
 added in 19, so test type changes with casts that all supported versions have.
 

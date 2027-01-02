@@ -55,6 +55,20 @@ describe('create and drop materialized view', () => {
     );
   });
 
+  it('should create materialized view from SQL that ends with a semicolon', async () => {
+    await db.createMaterializedView('name', 'SELECT 1;');
+
+    expectSql(`
+      CREATE MATERIALIZED VIEW "name" AS (SELECT 1)
+    `);
+  });
+
+  it('should preserve the line break after a comment that ends with a semicolon', async () => {
+    await db.createMaterializedView('name', 'SELECT 1 -- note;\n');
+
+    expectSql(`CREATE MATERIALIZED VIEW "name" AS (SELECT 1 -- note\n)`);
+  });
+
   it('should create and drop materialized view withing a schema', async () => {
     await testUpAndDown(
       (action) => db[action]('schema.name', 'sql'),

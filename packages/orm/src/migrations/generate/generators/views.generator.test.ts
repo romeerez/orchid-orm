@@ -294,7 +294,6 @@ change(async (db) => {
 
 change(async (db) => {
   await db.dropView('dropped_recursive_view', {
-    recursive: true,
     columns: ['id'],
     securityInvoker: true,
   }, \` WITH RECURSIVE dropped_recursive_view(id) AS (
@@ -315,6 +314,7 @@ change(async (db) => {
     columns: ['id', 'active'],
     checkOption: 'CASCADED',
     securityBarrier: true,
+    securityInvoker: false,
   }, \` SELECT id,
     active
    FROM source
@@ -326,6 +326,45 @@ change(async (db) => {
       `${red('- drop view')} dropped_recursive_view`,
       `${red('- drop view')} dropped_view`,
     );
+
+    await assert.rollback();
+  });
+
+  it('should preserve options of a dropped view that were set with raw SQL', async () => {
+    await arrange({
+      async prepareDb(db) {
+        await createSourceTable(db);
+        await db.query`
+          CREATE VIEW dropped_view
+            WITH (security_invoker = on, security_barrier = 1)
+            AS SELECT id FROM "source" WHERE active
+            WITH LOCAL CHECK OPTION
+        `;
+      },
+      dbOptions: {
+        generatorIgnore: {
+          tables: ['source'],
+          views: ['active_view'],
+        },
+      },
+      views: [ActiveView],
+    });
+
+    await act();
+
+    assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.dropView('dropped_view', {
+    columns: ['id'],
+    checkOption: 'LOCAL',
+    securityBarrier: true,
+    securityInvoker: true,
+  }, \` SELECT id
+   FROM source
+  WHERE active;\`);
+});
+`);
   });
 
   it('should alter all view properties', async () => {
@@ -437,6 +476,8 @@ change(async (db) => {
       `${red('- drop view')} custom.recursive_view`,
       `${green('+ create view')} custom.recursive_view`,
     );
+
+    await assert.rollback();
   });
 
   it('should not generate migration if no view property changed', async () => {
@@ -822,6 +863,8 @@ change(async (db) => {
       `${red('- drop view')} changed_source_view`,
       `${green('+ create view')} changed_source_view`,
     );
+
+    await assert.rollback();
   });
 
   it('should ignore views existing in db with generatorIgnore', async () => {

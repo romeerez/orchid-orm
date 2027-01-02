@@ -2,7 +2,7 @@ import { Migration } from './migration';
 import { raw, RawSqlBase, QuerySchema, SingleSql } from 'pqb/internal';
 import { RakeDbAst } from '../ast';
 import { getSchemaAndTableFromName } from '../common';
-import { interpolateSqlValues } from './migration.utils';
+import { interpolateSqlValues, viewDefinitionToSql } from './migration.utils';
 
 export const createMaterializedView = async (
   migration: Migration,
@@ -81,7 +81,7 @@ const astToQuery = (ast: RakeDbAst.MaterializedView): SingleSql => {
       );
     }
 
-    sql.push(`AS (${ast.sql.toSQL({ values })})`);
+    sql.push(`AS (${viewDefinitionToSql(ast.sql, values)})`);
     pushWithData(sql, options);
   } else {
     sql.push('DROP MATERIALIZED VIEW');
