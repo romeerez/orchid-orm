@@ -1,5 +1,21 @@
 # rake-db
 
+## 2.37.76
+
+### Patch Changes
+
+- 4fcd3e9d: Create views after the tables and columns that they read in generated migrations (#1252)
+
+  Views are created in the order of the `views` option. If a view reads another view, list it after that view.
+
+- e6a35231: Recreate views in generated migrations when they block dropping a column or changing its type (#1252)
+
+  If recreating the view would lose something that isn't defined in the code, such as a trigger, `db g` stops with an error that names the reason.
+
+- ee393db9: Fix rolling back generated migrations that drop or recreate a view (#1252)
+
+  Migrations generated earlier can have wrong options in `dropView`. Before rolling them back, check that the options match the dropped view, especially `securityInvoker`: it is enabled when omitted.
+
 ## 2.37.75
 
 ### Patch Changes
