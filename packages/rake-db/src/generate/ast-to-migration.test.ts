@@ -1313,6 +1313,140 @@ change(async (db) => {
       );
     });
 
+    it('should recreate views, one of which reads the other, around changing what they read', () => {
+      const view1 = { ...view, schema: undefined, name: 'view1', options: {} };
+      const view2 = { ...view1, name: 'view2' };
+      const grant: RakeDbAst.Grant = {
+        type: 'grant',
+        action: 'grant',
+        to: ['app_user'],
+        tables: ['view1'],
+        privileges: ['SELECT'],
+      };
+
+      const result = act([
+        {
+          type: 'changeTable',
+          name: 'table',
+          shape: { name: { type: 'drop', item: t.text() } },
+          add: {},
+          drop: {},
+        },
+        grant,
+        { ...grant, action: 'revoke', privileges: ['INSERT'] },
+        {
+          ...view1,
+          action: 'drop',
+          deps: [{ schemaName: 'public', name: 'table', columns: ['name'] }],
+        },
+        view1,
+        {
+          ...view2,
+          action: 'drop',
+          deps: [{ schemaName: 'public', name: 'view1', columns: ['id'] }],
+        },
+        view2,
+      ]);
+
+      expectResult(
+        result,
+        `import { change } from '../dbScript';
+
+change(async (db) => {
+  await db.revoke({
+    to: ['app_user'],
+    tables: ['view1'],
+    privileges: ['INSERT'],
+  });
+
+  await db.dropView('view2', \`sql\`);
+});
+
+change(async (db) => {
+  await db.dropView('view1', \`sql\`);
+});
+
+change(async (db) => {
+  await db.changeTable('table', (t) => ({
+    name: t.drop(t.text()),
+  }));
+});
+
+change(async (db) => {
+  await db.createView('view1', \`sql\`);
+});
+
+change(async (db) => {
+  await db.grant({
+    to: ['app_user'],
+    tables: ['view1'],
+    privileges: ['SELECT'],
+  });
+});
+
+change(async (db) => {
+  await db.createView('view2', \`sql\`);
+});
+`,
+      );
+    });
+
+    it('should wait for dropping a view to change collation of a column that it reads', () => {
+      const result = act([
+        {
+          type: 'changeTable',
+          name: 'table',
+          shape: {
+            name: {
+              type: 'change',
+              from: { column: t.text() },
+              to: { column: t.text().collate('C') },
+            },
+          },
+          add: {},
+          drop: {},
+        },
+        {
+          ...view,
+          schema: undefined,
+          options: {},
+          action: 'drop',
+          deps: [{ schemaName: 'public', name: 'table', columns: ['name'] }],
+        },
+      ]);
+
+      expect(result).toMatch(/db\.dropView[^]*\nchange\([^]*db\.changeTable/);
+    });
+
+    it('should not wait for dropping a view when it does not block changes of the table', () => {
+      const result = act([
+        {
+          type: 'changeTable',
+          name: 'table',
+          shape: {
+            name: {
+              type: 'change',
+              from: { column: t.text() },
+              to: { column: t.text().nullable() },
+            },
+            added: { type: 'add', item: t.text() },
+          },
+          add: {},
+          drop: {},
+        },
+        {
+          ...view,
+          schema: undefined,
+          options: {},
+          action: 'drop',
+          deps: [{ schemaName: 'public', name: 'table', columns: ['name'] }],
+        },
+      ]);
+
+      expect(result?.match(/\nchange\(/g)).toHaveLength(1);
+      expect(result).toMatch(/db\.changeTable[^]*db\.dropView/);
+    });
+
     it('should create a materialized view before policies of new tables and after policies of other tables', () => {
       const makePolicy = (table: string): RakeDbAst.Policy => ({
         type: 'policy',

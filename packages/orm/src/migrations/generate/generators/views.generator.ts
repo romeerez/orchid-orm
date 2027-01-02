@@ -2,6 +2,7 @@ import { Adapter, GeneratorIgnore, raw } from 'pqb/internal';
 import { DbStructure, IntrospectedStructure, RakeDbAst } from 'rake-db';
 import { CodeView } from '../generate';
 import { ComposeMigrationParams } from '../compose-migration';
+import { ExistingView } from './recreate-views.generator';
 import {
   CompareViewExpression,
   compareViewsExpressions,
@@ -22,7 +23,7 @@ export const processViews = async (
     currentSchema,
     internal: { generatorIgnore },
   }: ComposeMigrationParams,
-): Promise<void> => {
+): Promise<ExistingView[]> => {
   const createViews: CodeView[] = [];
   const changeViews: ViewPair[] = [];
   const dropViews: DbStructure.View[] = [];
@@ -71,11 +72,18 @@ export const processViews = async (
     ast.push(codeViewToAst(codeView, currentSchema, 'create'));
   }
 
-  await applyChangeViews(ast, adapter, changeViews, currentSchema);
+  const existingViews = await applyChangeViews(
+    ast,
+    adapter,
+    changeViews,
+    currentSchema,
+  );
 
   for (const dbView of dropViews) {
     ast.push(dbViewToAst(dbView, currentSchema, 'drop'));
   }
+
+  return existingViews;
 };
 
 const applyChangeViews = async (
@@ -83,12 +91,14 @@ const applyChangeViews = async (
   adapter: Adapter,
   changeViews: ViewPair[],
   currentSchema: string,
-): Promise<void> => {
+): Promise<ExistingView[]> => {
   const compare: CompareViewExpression[] = [];
+  const existingViews: ExistingView[] = [];
 
   for (const { codeView, dbView } of changeViews) {
     const from = dbViewToAst(dbView, currentSchema, 'drop');
     const to = codeViewToAst(codeView, currentSchema, 'create');
+    existingViews.push({ from, to });
 
     if (
       dbView.isRecursive !== !!to.options.recursive ||
@@ -112,6 +122,8 @@ const applyChangeViews = async (
   }
 
   await compareViewsExpressions(adapter, compare);
+
+  return existingViews;
 };
 
 const pushRecreateView = (

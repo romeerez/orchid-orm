@@ -152,6 +152,17 @@ export const processGrants = (
   }
 };
 
+/**
+ * Returns grants that the code has on tables and views.
+ */
+export const getCodeTableGrants = (
+  dbStructure: IntrospectedStructure,
+  params: ComposeMigrationParams,
+): GrantState[] =>
+  collectCodeGrants(dbStructure, params).filter(
+    (grant) => grant.targetKey === 'tables' && !isIgnoredGrant(grant, params),
+  );
+
 const getManagedGrantTargets = ({
   codeItems,
   currentSchema,

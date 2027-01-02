@@ -38,6 +38,7 @@ import { DbStructure } from './db-structure';
  * order on rollback, so what it reads must be in an earlier `change`.
  * Views are created in the order of `asts`, unless their dependencies require a
  * different order.
+ * Views are dropped before dropping the columns they read or changing their type.
  *
  * New policies wait for all views, because they can read them.
  * But if the migration creates a materialized view, only policies of new tables
@@ -70,16 +71,13 @@ export const astToMigration = (
         toBeDropped.add(drop);
       }
     }
-
-    for (const dep of item.deps) {
-      remainingDeps.set(dep, (remainingDeps.get(dep) ?? 0) + 1);
-    }
   }
 
   let len = items.length;
   if (!len) return;
 
   const createdTables = new Set<string>();
+  const recreatedViews = new Set<string>();
   let createsMaterializedView = false;
   let viewsLeft = 0;
   for (const ast of asts) {
@@ -88,6 +86,18 @@ export const astToMigration = (
     } else if (isCreateView(ast)) {
       viewsLeft++;
       if (ast.type === 'materializedView') createsMaterializedView = true;
+
+      const view = `${ast.schema ?? currentSchema}.${ast.name}`;
+      if (toBeDropped.has(view)) recreatedViews.add(view);
+    }
+  }
+
+  for (const { ast, deps } of items) {
+    for (const dep of deps) {
+      // depends on the new view, don't let it hold dropping the old one
+      if (recreatedViews.has(dep) && !isRemoval(ast)) continue;
+
+      remainingDeps.set(dep, (remainingDeps.get(dep) ?? 0) + 1);
     }
   }
 
@@ -118,6 +128,9 @@ export const astToMigration = (
 
       let satisfied = true;
       for (const dep of item.deps) {
+        // depends on the old view, don't wait for the new one
+        if (recreatedViews.has(dep) && isRemoval(item.ast)) continue;
+
         if (toBeAdded.has(dep) && !added.has(dep) && !item.add.has(dep)) {
           satisfied = false;
           break;
@@ -244,9 +257,18 @@ ${group
   return code;
 };
 
-const isCreateView = (ast: RakeDbAst): boolean =>
+const isCreateView = (
+  ast: RakeDbAst,
+): ast is RakeDbAst.View | RakeDbAst.MaterializedView =>
   (ast.type === 'view' || ast.type === 'materializedView') &&
   ast.action === 'create';
+
+/**
+ * Checks if the item removes something, so when a view is recreated, the item
+ * belongs to the old view rather than to the new one.
+ */
+const isRemoval = (ast: RakeDbAst): boolean =>
+  'action' in ast && (ast.action === 'drop' || ast.action === 'revoke');
 
 const astEncoders: {
   [K in RakeDbAst['type']]: (

@@ -413,22 +413,37 @@ WHERE (relkind = 'r' OR relkind = 'p')
   AND ${filterSchema('nspname')}
 ORDER BY relname`;
 
-const viewsSql = `SELECT
-  nc.nspname AS "schemaName",
-  c.relname AS "name",
-  (
+// Relations that the view `c` reads, with the columns it reads.
+const viewDepsSql = `(
     SELECT COALESCE(json_agg(t.*), '[]')
     FROM (
       SELECT
         ns.nspname AS "schemaName",
-        obj.relname AS "name"
-      FROM pg_class obj
-      JOIN pg_depend dep ON dep.refobjid = obj.oid
-      JOIN pg_rewrite rew ON rew.oid = dep.objid
+        obj.relname AS "name",
+        COALESCE(
+          json_agg(a.attname ORDER BY a.attname)
+            FILTER (WHERE a.attname IS NOT NULL),
+          '[]'
+        ) AS "columns"
+      FROM pg_rewrite rew
+      JOIN pg_depend dep
+        ON dep.classid = 'pg_rewrite'::regclass
+       AND dep.objid = rew.oid
+       AND dep.refclassid = 'pg_class'::regclass
+      JOIN pg_class obj ON obj.oid = dep.refobjid
       JOIN pg_namespace ns ON ns.oid = obj.relnamespace
+      LEFT JOIN pg_attribute a
+        ON a.attrelid = dep.refobjid AND a.attnum = dep.refobjsubid
       WHERE rew.ev_class = c.oid AND obj.oid <> c.oid
+      GROUP BY ns.nspname, obj.relname
+      ORDER BY 1, 2
     ) t
-  ) "deps",
+  )`;
+
+const viewsSql = `SELECT
+  nc.nspname AS "schemaName",
+  c.relname AS "name",
+  ${viewDepsSql} "deps",
   right(substring(r.ev_action from ':hasRecursive \\w'), 1)::bool AS "isRecursive",
   array_to_json(c.reloptions) AS "with",
   (SELECT coalesce(json_agg(t), '[]') FROM (${columnsSql({
@@ -449,19 +464,7 @@ ORDER BY c.relname`;
 const materializedViewsSql = `SELECT
   nc.nspname AS "schemaName",
   c.relname AS "name",
-  (
-    SELECT COALESCE(json_agg(t.*), '[]')
-    FROM (
-      SELECT
-        ns.nspname AS "schemaName",
-        obj.relname AS "name"
-      FROM pg_class obj
-      JOIN pg_depend dep ON dep.refobjid = obj.oid
-      JOIN pg_rewrite rew ON rew.oid = dep.objid
-      JOIN pg_namespace ns ON ns.oid = obj.relnamespace
-      WHERE rew.ev_class = c.oid AND obj.oid <> c.oid
-    ) t
-  ) "deps",
+  ${viewDepsSql} "deps",
   (SELECT coalesce(json_agg(t), '[]') FROM (${columnsSql({
     schema: 'nc',
     table: 'c',

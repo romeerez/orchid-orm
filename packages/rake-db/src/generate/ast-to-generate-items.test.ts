@@ -1,3 +1,4 @@
+import { toArray } from 'pqb/internal';
 import { RakeDbAst } from '../ast';
 import { astToGenerateItem, GenerateItem } from './ast-to-generate-items';
 import { testConfig } from '../rake-db.test-utils';
@@ -502,7 +503,25 @@ describe('astToGenerateItem', () => {
   });
 
   describe('changeTable', () => {
+    const origAssertChange = assertChange;
     describe('keys', () => {
+      const assertChange = ({
+        add,
+        drop = [],
+      }: Parameters<typeof origAssertChange>[0]) => {
+        const { shape } = item as RakeDbAst.ChangeTable;
+        const isDropped =
+          shape.column && toArray(shape.column)[0].type === 'drop';
+
+        origAssertChange({
+          add,
+          drop: isDropped
+            ? // waits for dropping views that read the column
+              ['read:public.tableName.column', ...drop]
+            : drop,
+        });
+      };
+
       describe.each(['add', 'drop'] as const)('%s', (action) => {
         it('should have column pkey key', () => {
           arrangeChangeTable({
@@ -1162,18 +1181,25 @@ describe('astToGenerateItem', () => {
           },
           sql: t.sql`sql`,
           options: {},
-          deps: [{ schemaName: 'public', name: 'table' }],
+          deps: [
+            { schemaName: 'public', name: 'table', columns: ['one', 'two'] },
+          ],
         });
 
         act();
 
         assertKey(`${expectSchema}.viewName`);
-        assertDeps([
+        const deps = [
           expectSchema,
           'public.table',
           'public.varchar',
           'collationName',
-        ]);
+        ];
+        const [create, drop] = result as TableGenerateItem;
+        expect(create.deps).toEqual(new Set(deps));
+        expect(drop.deps).toEqual(
+          new Set([...deps, 'read:public.table.one', 'read:public.table.two']),
+        );
       });
     });
   });
@@ -1194,18 +1220,25 @@ describe('astToGenerateItem', () => {
           },
           sql: t.sql`sql`,
           options: {},
-          deps: [{ schemaName: 'public', name: 'table' }],
+          deps: [
+            { schemaName: 'public', name: 'table', columns: ['one', 'two'] },
+          ],
         });
 
         act();
 
         assertKey(`${expectSchema}.viewName`);
-        assertDeps([
+        const deps = [
           expectSchema,
           'public.table',
           'public.varchar',
           'collationName',
-        ]);
+        ];
+        const [create, drop] = result as TableGenerateItem;
+        expect(create.deps).toEqual(new Set(deps));
+        expect(drop.deps).toEqual(
+          new Set([...deps, 'read:public.table.one', 'read:public.table.two']),
+        );
       });
     });
   });

@@ -260,7 +260,19 @@ export namespace RakeDbAst {
     shape: ColumnsShape;
     sql: RawSqlBase;
     options: ViewOptions;
-    deps: { schemaName: string; name: string }[];
+    deps: ViewDep[];
+  }
+
+  /**
+   * Relation that a view reads.
+   */
+  export interface ViewDep {
+    schemaName: string;
+    name: string;
+    /**
+     * Columns of the relation that the view reads.
+     */
+    columns?: string[];
   }
 
   export interface ViewOptions {
@@ -310,7 +322,7 @@ export namespace RakeDbAst {
     /**
      * Relations referenced by the materialized view SQL definition.
      */
-    deps: { schemaName: string; name: string }[];
+    deps: ViewDep[];
   }
 
   /**

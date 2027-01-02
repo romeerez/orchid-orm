@@ -7,9 +7,12 @@ import {
   EnumColumn,
   GeneratorIgnore,
   VirtualColumn,
+  toArray,
+  toSnakeCase,
 } from 'pqb/internal';
 import {
   DbStructure,
+  isColumnTypeChanged,
   IntrospectedStructure,
   RakeDbAst,
   getDbStructureTableData,
@@ -31,7 +34,11 @@ import { processColumns, TypeCastsCache } from './columns.generator';
 import { processForeignKeys } from './foreign-keys.generator';
 import { processChecks } from './checks.generator';
 import { CodeTable } from '../generate';
-import { ComposeMigrationParams, PendingDbTypes } from '../compose-migration';
+import {
+  ComposeMigrationParams,
+  PendingDbTypes,
+  ViewBlockers,
+} from '../compose-migration';
 import { processTableRls } from './rls.generator';
 import { MigrationDecisionCtx } from '../migration-decider';
 
@@ -85,6 +92,7 @@ export const processTables = async (
   }: ComposeMigrationParams,
   decisionCtx: MigrationDecisionCtx,
   pendingDbTypes: PendingDbTypes,
+  viewBlockers: ViewBlockers,
 ): Promise<void> => {
   const createTables: CodeTable[] = collectCreateTables(
     tables,
@@ -139,6 +147,15 @@ export const processTables = async (
     compareSqlExpressions(expressions, adapter),
   ]);
 
+  for (const changeTableData of changeTables) {
+    addColumnsBlockedByViews(
+      config,
+      changeTableData,
+      decisionCtx,
+      viewBlockers,
+    );
+  }
+
   await processTableRls(
     adapter,
     ast,
@@ -152,6 +169,33 @@ export const processTables = async (
     ast.push(
       tableToAst(structureToAstCtx, dbStructure, dbTable, 'drop', domainsMap),
     );
+  }
+};
+
+const addColumnsBlockedByViews = (
+  config: RakeDbConfig,
+  { dbTable, changeTableAst: { shape }, changingColumns }: ChangeTableData,
+  { dbSource }: MigrationDecisionCtx,
+  viewBlockers: ViewBlockers,
+) => {
+  const table = dbSource(dbTable);
+
+  for (const name in changingColumns) {
+    const { from, to } = changingColumns[name];
+    if (isColumnTypeChanged({ from: { column: from }, to: { column: to } })) {
+      viewBlockers.add(table, name);
+    }
+  }
+
+  for (const key in shape) {
+    for (const change of toArray(shape[key])) {
+      if (change.type === 'drop') {
+        viewBlockers.add(
+          table,
+          change.item.data.name ?? (config.snakeCase ? toSnakeCase(key) : key),
+        );
+      }
+    }
   }
 };
 

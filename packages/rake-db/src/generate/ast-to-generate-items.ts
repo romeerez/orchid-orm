@@ -13,11 +13,19 @@ import {
   TableData,
   ColumnTypeSchemaArg,
   toArray,
+  toSnakeCase,
   exhaustive,
 } from 'pqb/internal';
 import { getSchemaAndTableFromName } from '../common';
 import { RakeDbConfig } from '../config/config';
 
+/**
+ * AST item with the keys that determine its place in the migration.
+ *
+ * `read:` keys stand for a column being read by a view that is dropped: dropping
+ * the column or changing its type has the key in `drop`, so it waits for the view.
+ * Other changes don't have to wait, and waiting could break their order.
+ */
 export interface GenerateItem {
   ast: RakeDbAst;
   add: Set<string>;
@@ -103,12 +111,24 @@ export const astToGenerateItem = (
             ast,
           );
         } else {
-          deps.push(
-            ...ast.deps.map(({ schemaName, name }) => `${schemaName}.${name}`),
-          );
+          for (const { schemaName, name, columns } of ast.deps) {
+            const dep = `${schemaName}.${name}`;
+            deps.push(dep);
+            if (ast.action === 'drop' && columns) {
+              for (const column of columns) deps.push(`read:${dep}.${column}`);
+            }
+          }
         }
       } else {
         deps.push(table);
+
+        const readKey = (
+          key: string,
+          column?: RakeDbAst.ColumnChange['column'],
+        ) =>
+          `read:${table}.${
+            column?.data.name ?? (config.snakeCase ? toSnakeCase(key) : key)
+          }`;
 
         const columns: TableColumn[] = [];
 
@@ -119,9 +139,13 @@ export const astToGenerateItem = (
               columns.push([add, name, { column: item.item }]);
             } else if (item.type === 'drop') {
               columns.push([drop, name, { column: item.item }]);
+              drop.push(readKey(name, item.item));
             } else if (item.type === 'change') {
               columns.push([add, name, item.to]);
               columns.push([drop, name, item.from]);
+              if (isColumnTypeChanged(item)) {
+                drop.push(readKey(name, item.from.column));
+              }
             }
           }
         }
@@ -296,6 +320,18 @@ export const astToGenerateItem = (
     deps: new Set(deps),
   };
 };
+
+/**
+ * Checks if `changeTable` changes the column type or collation, which PostgreSQL
+ * doesn't allow while a view reads the column.
+ */
+export const isColumnTypeChanged = ({
+  from,
+  to,
+}: Pick<RakeDbAst.ChangeTableItem.Change, 'from' | 'to'>): boolean =>
+  (from.type ?? from.column?.toSQL()) !== (to.type ?? to.column?.toSQL()) ||
+  (from.collate ?? from.column?.data.collate) !==
+    (to.collate ?? to.column?.data.collate);
 
 const analyzeTableColumns = (
   config: RakeDbConfig,
