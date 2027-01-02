@@ -67,6 +67,11 @@ answering without a terminal, pass `--non-interactive` to `act` or set
 interactive decider and capture the question when it is asked, because
 generators change the candidate lists after the answer.
 
+With `prepareDb`, the generator runs inside a transaction, while `db g` runs it
+outside of one and only verifies the migration in a transaction. Test a query
+that the generator sends to the database both ways, using `commitDb` instead of
+`prepareDb` to run the generator outside of a transaction.
+
 The set of casts depends on the PostgreSQL version, such as `bytea` to `uuid`
 added in 19, so test type changes with casts that all supported versions have.
 

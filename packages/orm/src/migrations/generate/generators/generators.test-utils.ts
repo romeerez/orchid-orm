@@ -38,6 +38,8 @@ const defaultOptions = [
   {
     // use a separate db for every jest worker because schema changes in one test can block other tests
     databaseURL: `${process.env.PG_GENERATE_URL}-${process.env.JEST_WORKER_ID}`,
+    // postgres.js logs notices by default
+    onnotice: noop,
   },
 ];
 
@@ -64,6 +66,12 @@ const arrange = async (arg: {
   selects?: number[];
   dbOptions?: DbSharedOptions;
   prepareDb?: ChangeCallback<DefaultColumnTypes<DefaultSchemaConfig>>;
+  /**
+   * Use instead of `prepareDb` to run the generator outside of a transaction, as `db g` does.
+   * The callback runs with `up: true` to commit the changes and with `up: false` before setup and during teardown to revert them.
+   * It must tolerate reverting changes that were never applied.
+   */
+  commitDb?: ChangeCallback<DefaultColumnTypes<DefaultSchemaConfig>>;
   schema?: string;
 }) => {
   const config: RakeDbConfig = {
@@ -112,6 +120,8 @@ const arrange = async (arg: {
 
   const prepared =
     arg.prepareDb && prepareDbInTransaction(adapters, config, arg.prepareDb);
+  const committed =
+    arg.commitDb && commitDbChanges(connections[0], config, arg.commitDb);
 
   const current: Arranged = {
     adapters,
@@ -119,6 +129,7 @@ const arrange = async (arg: {
     async teardown() {
       try {
         await prepared?.rollback();
+        await committed?.revert();
       } finally {
         await Promise.all(connections.map((x) => x.close()));
       }
@@ -127,9 +138,10 @@ const arrange = async (arg: {
   arranged = current;
 
   await prepared?.done;
+  await committed?.done;
 
   if (arranged !== current) {
-    throw new Error('The test was torn down before `prepareDb` finished');
+    throw new Error('The test was torn down before the database was prepared');
   }
 
   asMock(migrate).mockResolvedValue(adapters);
@@ -191,6 +203,36 @@ const prepareDbInTransaction = (
   };
 };
 
+/**
+ * Runs `commitDb` outside of a transaction.
+ * `done` settles when it finishes, rejecting with its error.
+ * `revert` can be called at any time: the changes are reverted once `commitDb` finishes.
+ */
+const commitDbChanges = (
+  adapter: Adapter,
+  config: RakeDbConfig,
+  commitDb: ChangeCallback<DefaultColumnTypes<DefaultSchemaConfig>>,
+) => {
+  const run = async (up: boolean) => {
+    const db = createMigrationInterface(adapter, up, config).getDb(
+      config.columnTypes,
+    );
+    await commitDb(db, up);
+  };
+
+  // revert first to remove what an interrupted run could leave
+  const done = run(false).then(() => run(true));
+
+  return {
+    done,
+    async revert() {
+      // the test gets the error from `done`
+      await done.catch(noop);
+      await run(false);
+    },
+  };
+};
+
 const getArranged = () => {
   if (!arranged) throw new Error('Call `arrange` before `act` and `assert`');
   return arranged;
@@ -226,7 +268,7 @@ export const useGeneratorsTestUtils = () => {
     process.stdin.isTTY = isTTY;
   });
 
-  // teardown waits for `prepareDb` of a timed-out test, which can outlast the default hook timeout
+  // teardown waits for `prepareDb` or `commitDb` of a timed-out test, which can outlast the default hook timeout
   afterEach(async () => {
     const current = arranged;
     arranged = undefined;

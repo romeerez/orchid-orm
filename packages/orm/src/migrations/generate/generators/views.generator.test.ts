@@ -479,6 +479,57 @@ change(async (db) => {
     assert.report('No changes were detected');
   });
 
+  describe('outside of a transaction', () => {
+    const commitDb = async (db: GeneratorTestDb) => {
+      for (const name of ['committed_view1', 'committed_view2']) {
+        await db.createView(name, { dropIfExists: true }, 'SELECT 1 AS id');
+      }
+    };
+
+    const View1 = defineView(
+      'committed_view1',
+      { sql: sql`SELECT 1 AS id` },
+      (t) => ({ id: t.integer() }),
+    );
+
+    it('should not generate a migration if no view changed', async () => {
+      const View2 = defineView(
+        'committed_view2',
+        { sql: sql`SELECT 1 AS id` },
+        (t) => ({ id: t.integer() }),
+      );
+
+      await arrange({ commitDb, views: [View1, View2] });
+
+      await act();
+
+      assert.migration();
+      assert.report('No changes were detected');
+    });
+
+    it('should recreate only the view that reads a new table', async () => {
+      const View2 = defineView(
+        'committed_view2',
+        { sql: sql`SELECT id FROM "source"` },
+        (t) => ({ id: t.integer() }),
+      );
+
+      await arrange({
+        commitDb,
+        tables: [SourceTable],
+        views: [View1, View2],
+      });
+
+      await act();
+
+      assert.report(
+        `${green('+ create table')} source (2 columns)`,
+        `${red('- drop view')} committed_view2`,
+        `${green('+ create view')} committed_view2`,
+      );
+    });
+  });
+
   it('should ignore definition-side generator ignored views', async () => {
     await arrange({
       async prepareDb(db) {

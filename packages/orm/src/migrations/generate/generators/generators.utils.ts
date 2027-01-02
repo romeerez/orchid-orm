@@ -118,17 +118,17 @@ export const compareViewsExpressions = async (
 
   const queries: { batch: string[] }[] = [];
 
+  // `generate` runs this outside of a transaction, where `SAVEPOINT` fails.
+  // PostgreSQL executes a multi-statement query atomically, so a failed batch leaves no temporary views.
   let id = 1;
   compare.forEach(({ inCode, ast }, i) => {
     const viewName = `orchidTmpView${id++}ForViews`;
 
     queries.push({
       batch: [
-        `SAVEPOINT "${viewName}S"`,
         `CREATE TEMPORARY${'recursive' in ast.options && ast.options.recursive ? ' RECURSIVE' : ''} VIEW "${viewName}" (${ast.options.columns?.map((column) => `"${column}"`).join(', ')}) AS (${inCode})`,
         `SELECT ${i} i, '${viewName}' v, pg_get_viewdef('"${viewName}"') sql`,
         `DROP VIEW "${viewName}"`,
-        `RELEASE SAVEPOINT "${viewName}S"`,
       ],
     });
   });
