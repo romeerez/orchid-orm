@@ -376,6 +376,10 @@ When views are configured, the migration generator loads both regular and materi
 For regular views, it uses the view definition `schema`, alias, columns, `sql` or `.query(...)`, grants, and supported view options to generate `createView` and `dropView` migrations.
 For materialized views, it uses `schema`, alias, columns, `sql`, grants, `withData`, dependencies, and indexes to generate `createMaterializedView`, `dropMaterializedView`, and related index migrations.
 
+New and changed views are created after the tables and columns that they read, in the order of the `views` option.
+If a view reads another view, list it after that view.
+Otherwise, the generator can fail because the other view doesn't exist yet.
+
 Set `generatorIgnore: true` in view options when the view should stay queryable in code but its DDL is managed outside Orchid.
 This works the same as [`generatorIgnore.views`](/guide/generate-migrations#generatorignore) in ORM config.
 View grants still need [`generatorIgnore.grants`](/guide/generate-migrations#generatorignore).

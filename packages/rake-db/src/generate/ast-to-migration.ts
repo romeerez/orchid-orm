@@ -25,10 +25,25 @@ import {
   templateLiteralSQLToCode,
 } from 'pqb/internal';
 import { quoteSchemaTable } from '../common';
-import { astToGenerateItems } from './ast-to-generate-items';
+import { astToGenerateItems, GenerateItem } from './ast-to-generate-items';
 import { RakeDbConfig } from '../config/config';
 import { DbStructure } from './db-structure';
 
+/**
+ * Converts `asts` to the code of a migration.
+ *
+ * The items are grouped into `change` calls by their dependencies.
+ * Each view is created in its own `change`, when no other item can go first.
+ * It isn't known what its SQL reads, and a single `change` runs in the same
+ * order on rollback, so what it reads must be in an earlier `change`.
+ * Views are created in the order of `asts`, unless their dependencies require a
+ * different order.
+ *
+ * New policies wait for all views, because they can read them.
+ * But if the migration creates a materialized view, only policies of new tables
+ * wait: other tables can have data, and a policy can affect which rows
+ * the materialized view contains.
+ */
 export const astToMigration = (
   currentSchema: string,
   config: RakeDbConfig,
@@ -64,6 +79,32 @@ export const astToMigration = (
   let len = items.length;
   if (!len) return;
 
+  const createdTables = new Set<string>();
+  let createsMaterializedView = false;
+  let viewsLeft = 0;
+  for (const ast of asts) {
+    if (ast.type === 'table' && ast.action === 'create') {
+      createdTables.add(`${ast.schema ?? currentSchema}.${ast.name}`);
+    } else if (isCreateView(ast)) {
+      viewsLeft++;
+      if (ast.type === 'materializedView') createsMaterializedView = true;
+    }
+  }
+
+  const isWaitingForViews = ({ ast, deps }: GenerateItem) => {
+    if (!viewsLeft || ast.type !== 'policy' || ast.action !== 'create') {
+      return false;
+    }
+    if (!createsMaterializedView) return true;
+
+    for (const dep of deps) {
+      if (createdTables.has(dep)) return true;
+    }
+    return false;
+  };
+
+  let isViewTurn = false;
+
   for (;;) {
     const cycleAdd = new Set<string>();
     const cycleDrop = new Set<string>();
@@ -71,6 +112,9 @@ export const astToMigration = (
 
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
+      if (isCreateView(item.ast) !== isViewTurn || isWaitingForViews(item)) {
+        continue;
+      }
 
       let satisfied = true;
       for (const dep of item.deps) {
@@ -118,10 +162,20 @@ export const astToMigration = (
         items.splice(i, 1);
         i--;
         groups[groups.length - 1].push(item.ast);
+
+        if (isViewTurn) {
+          viewsLeft--;
+          break;
+        }
       }
     }
 
     if (len === items.length) {
+      if (!isViewTurn) {
+        isViewTurn = true;
+        continue;
+      }
+
       throw Object.assign(
         new Error(
           `Cannot satisfy migration dependencies: ${JSON.stringify(
@@ -137,6 +191,8 @@ export const astToMigration = (
         ),
       );
     }
+
+    isViewTurn = false;
 
     for (const add of cycleAdd) {
       added.add(add);
@@ -187,6 +243,10 @@ ${group
 
   return code;
 };
+
+const isCreateView = (ast: RakeDbAst): boolean =>
+  (ast.type === 'view' || ast.type === 'materializedView') &&
+  ast.action === 'create';
 
 const astEncoders: {
   [K in RakeDbAst['type']]: (

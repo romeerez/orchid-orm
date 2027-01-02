@@ -11,7 +11,7 @@ import { processExtensions } from './generators/extensions.generator';
 import { processDomains } from './generators/domains.generator';
 import { processEnums } from './generators/enums.generator';
 import { processTables } from './generators/tables.generator';
-import { CodeItems } from './generate';
+import { CodeItems, CodeView } from './generate';
 import { RakeDbConfig } from 'rake-db';
 import { processRoles } from './generators/roles.generator';
 import { processDefaultPrivileges } from './generators/default-privilege.generator';
@@ -90,5 +90,39 @@ export const composeMigration = async (
   await processViews(ast, adapter, dbStructure, params);
   await processMaterializedViews(ast, adapter, dbStructure, params);
 
-  return astToMigration(currentSchema, config, ast);
+  return astToMigration(
+    currentSchema,
+    config,
+    sortCreatedViews(ast, params.codeItems.views, currentSchema),
+  );
+};
+
+/**
+ * Returns `ast` with the created views in the order in which they are
+ * configured, so that a view can read the ones before it.
+ */
+const sortCreatedViews = (
+  ast: RakeDbAst[],
+  codeViews: CodeView[],
+  currentSchema: string,
+): RakeDbAst[] => {
+  const result: RakeDbAst[] = [];
+  const createdViews = new Map<string, RakeDbAst>();
+  for (const item of ast) {
+    if (
+      (item.type === 'view' || item.type === 'materializedView') &&
+      item.action === 'create'
+    ) {
+      createdViews.set(`${item.schema ?? currentSchema}.${item.name}`, item);
+    } else {
+      result.push(item);
+    }
+  }
+
+  for (const { q, name } of codeViews) {
+    const item = createdViews.get(`${q.schema ?? currentSchema}.${name}`);
+    if (item) result.push(item);
+  }
+
+  return result;
 };
