@@ -1236,6 +1236,163 @@ change(async (db) => {
       );
     });
 
+    it('should create each view in its own change after the items that do not depend on it', () => {
+      const makeView = (name: string): RakeDbAst.View => ({
+        ...view,
+        schema: undefined,
+        name,
+        options: {},
+      });
+
+      const result = act([
+        makeView('view1'),
+        makeView('view2'),
+        {
+          type: 'grant',
+          action: 'grant',
+          to: ['app_user'],
+          tables: ['view1'],
+          privileges: ['SELECT'],
+        },
+        table,
+      ]);
+
+      expectResult(
+        result,
+        `import { change } from '../dbScript';
+
+change(async (db) => {
+  await db.createTable('schema.table', (t) => ({
+    id: t.identity().primaryKey(),
+  }));
+});
+
+change(async (db) => {
+  await db.createView('view1', \`sql\`);
+});
+
+change(async (db) => {
+  await db.grant({
+    to: ['app_user'],
+    tables: ['view1'],
+    privileges: ['SELECT'],
+  });
+});
+
+change(async (db) => {
+  await db.createView('view2', \`sql\`);
+});
+`,
+      );
+    });
+
+    it('should create a view after the view it depends on', () => {
+      const result = act([
+        {
+          ...view,
+          schema: undefined,
+          name: 'view1',
+          options: {},
+          deps: [{ schemaName: 'public', name: 'view2' }],
+        },
+        { ...view, schema: undefined, name: 'view2', options: {} },
+      ]);
+
+      expectResult(
+        result,
+        `import { change } from '../dbScript';
+
+change(async (db) => {
+  await db.createView('view2', \`sql\`);
+});
+
+change(async (db) => {
+  await db.createView('view1', \`sql\`);
+});
+`,
+      );
+    });
+
+    it('should create a materialized view before policies of new tables and after policies of other tables', () => {
+      const makePolicy = (table: string): RakeDbAst.Policy => ({
+        type: 'policy',
+        action: 'create',
+        table,
+        name: `${table}Policy`,
+        as: 'PERMISSIVE',
+        using: 'true',
+      });
+
+      const result = act([
+        {
+          ...table,
+          schema: undefined,
+          name: 'new',
+          constraints: [
+            {
+              // must not be confused with the table of the same name
+              name: 'existing',
+              references: {
+                columns: ['id'],
+                fnOrTable: 'existing',
+                foreignColumns: ['id'],
+              },
+            },
+          ],
+        },
+        makePolicy('new'),
+        makePolicy('existing'),
+        {
+          ...materializedView,
+          schema: undefined,
+          sql: raw({ raw: 'SELECT id FROM existing' }),
+          options: {},
+        },
+      ]);
+
+      expectResult(
+        result,
+        `import { change } from '../dbScript';
+
+change(async (db) => {
+  await db.createTable(
+    'new',
+    (t) => ({
+      id: t.identity().primaryKey(),
+    }),
+    (t) => 
+      t.foreignKey(
+        ['id'],
+        'existing',
+        ['id'],
+        {
+          name: 'existing',
+        },
+      ),
+  );
+});
+
+change(async (db) => {
+  await db.createPolicy('existing', 'existingPolicy', {
+    as: 'PERMISSIVE',
+    using: db.sql\`true\`,
+  });
+});
+
+change(async (db) => {
+  await db.createMaterializedView('materializedView', \`SELECT id FROM existing\`);
+});
+
+change(async (db) => {
+  await db.createPolicy('new', 'newPolicy', {
+    as: 'PERMISSIVE',
+    using: db.sql\`true\`,
+  });
+});
+`,
+      );
+    });
+
     it('should escape view SQL and preserve interpolations', () => {
       const result = act([
         {

@@ -5,7 +5,7 @@ import {
   sql,
   useGeneratorsTestUtils,
 } from './generators.test-utils';
-import { setGrants } from '../../../orm-instance/orm-instance';
+import { defineRls, setGrants } from '../../../orm-instance/orm-instance';
 import { colors } from 'pqb/internal';
 
 jest.mock('rake-db', () => ({
@@ -112,7 +112,9 @@ change(async (db) => {
     securityBarrier: true,
     securityInvoker: false,
   }, \`SELECT id, active FROM "source" WHERE active = true\`);
+});
 
+change(async (db) => {
   await db.createView('recursive_view', {
     recursive: true,
     columns: ['id'],
@@ -454,7 +456,9 @@ change(async (db) => {
     securityBarrier: true,
     securityInvoker: false,
   }, \`SELECT id, active FROM "custom"."source" WHERE active = true\`);
+});
 
+change(async (db) => {
   await db.createView('custom.recursive_view', {
     recursive: true,
     columns: ['id'],
@@ -849,7 +853,9 @@ change(async (db) => {
     id: t.integer().primaryKey(),
     active: t.boolean(),
   }));
+});
 
+change(async (db) => {
   await db.createView('changed_source_view', {
     columns: ['id', 'active'],
     securityInvoker: true,
@@ -865,6 +871,181 @@ change(async (db) => {
     );
 
     await assert.rollback();
+  });
+
+  describe('order of creation', () => {
+    const makeView = (name: string, sql: string, materialized?: true) =>
+      defineView(name, { sql, materialized }, (t) => ({
+        id: t.integer(),
+      }));
+
+    it('should create a view after its table that waits for another new table', async () => {
+      const PostTable = defineTable('post', { noPrimaryKey: false }, (t) => ({
+        id: t.identity().primaryKey(),
+        sourceId: t.integer().foreignKey(() => SourceTable, 'id'),
+      }));
+
+      await arrange({
+        async prepareDb() {},
+        tables: [PostTable, SourceTable],
+        views: [makeView('post_view', 'SELECT id FROM post')],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.createTable('source', (t) => ({
+    id: t.identity().primaryKey(),
+    active: t.boolean(),
+  }));
+});
+
+change(async (db) => {
+  await db.createTable('post', (t) => ({
+    id: t.identity().primaryKey(),
+    sourceId: t.integer().foreignKey('source', 'id'),
+  }));
+});
+
+change(async (db) => {
+  await db.createView('post_view', {
+    columns: ['id'],
+    securityInvoker: true,
+  }, \`SELECT id FROM post\`);
+});
+`);
+
+      await assert.rollback();
+    });
+
+    it('should create a view after adding a column that it reads', async () => {
+      await arrange({
+        prepareDb: createSourceTable,
+        tables: [
+          defineTable('source', { noPrimaryKey: false }, (t) => ({
+            id: t.identity().primaryKey(),
+            active: t.boolean(),
+            count: t.integer(),
+          })),
+        ],
+        views: [makeView('count_view', 'SELECT count FROM source')],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.changeTable('source', (t) => ({
+    count: t.add(t.integer()),
+  }));
+});
+
+change(async (db) => {
+  await db.createView('count_view', {
+    columns: ['id'],
+    securityInvoker: true,
+  }, \`SELECT count FROM source\`);
+});
+`);
+
+      await assert.rollback();
+    });
+
+    it('should create new, recreated, and materialized views in the order of `views`', async () => {
+      await arrange({
+        async prepareDb(db) {
+          await createSourceTable(db);
+          await db.createView(
+            'view1',
+            { columns: ['id'], securityInvoker: true },
+            'SELECT 1 id',
+          );
+        },
+        tables: [SourceTable],
+        views: [
+          makeView('view1', 'SELECT id FROM source'),
+          makeView('view2', 'SELECT id FROM view1', true),
+          makeView('view3', 'SELECT id FROM view2'),
+        ],
+      });
+
+      await act();
+
+      assert.migration(`import { change } from '../src/migrations/dbScript';
+
+change(async (db) => {
+  await db.dropView('view1', {
+    columns: ['id'],
+    securityInvoker: true,
+  }, \` SELECT 1 AS id;\`);
+});
+
+change(async (db) => {
+  await db.createView('view1', {
+    columns: ['id'],
+    securityInvoker: true,
+  }, \`SELECT id FROM source\`);
+});
+
+change(async (db) => {
+  await db.createMaterializedView('view2', {
+    columns: ['id'],
+  }, \`SELECT id FROM view1\`);
+});
+
+change(async (db) => {
+  await db.createView('view3', {
+    columns: ['id'],
+    securityInvoker: true,
+  }, \`SELECT id FROM view2\`);
+});
+`);
+
+      await assert.rollback();
+    });
+
+    it.each([
+      ['a new', async () => {}],
+      [
+        'an existing',
+        async (db: GeneratorTestDb) => {
+          await db.createTable('doc', (t) => ({
+            id: t.identity().primaryKey(),
+          }));
+        },
+      ],
+    ])(
+      'should create a policy of %s table after the view it reads',
+      async (_, prepareDb) => {
+        await arrange({
+          prepareDb,
+          tables: [
+            defineTable('doc', { noPrimaryKey: false }, (t) => ({
+              id: t.identity().primaryKey(),
+            })).rls(
+              defineRls({
+                permit: [
+                  {
+                    name: 'policy',
+                    for: 'SELECT',
+                    to: 'public',
+                    using: sql`id IN (SELECT id FROM allowed_view)`,
+                  },
+                ],
+              }),
+            ),
+          ],
+          views: [makeView('allowed_view', 'SELECT 1 id')],
+        });
+
+        await act();
+
+        await assert.rollback();
+      },
+    );
   });
 
   it('should ignore views existing in db with generatorIgnore', async () => {

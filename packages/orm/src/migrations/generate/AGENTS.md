@@ -38,6 +38,13 @@ There is usually no automatic cast from a string back to a non-string type, so
 changing such a type to a string needs `usingDown`, unless `rake-db` adds
 `USING` itself.
 
+## Order of views
+
+Do not detect what a view reads by searching for names in its SQL: it misses
+some references and finds false ones, and then breaks an order that works.
+Views are created as late as their dependents allow, in the order of the `views`
+option.
+
 ## Answers without a terminal
 
 Without a terminal or with `--non-interactive`, the generator does not ask.
