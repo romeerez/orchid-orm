@@ -47,6 +47,26 @@ describe('create and drop view', () => {
     );
   });
 
+  it('should create view from SQL that ends with a semicolon', async () => {
+    resetDb(true);
+
+    await db.createView('name', 'SELECT 1;');
+
+    expectSql(`
+      CREATE VIEW "name" WITH ( security_invoker = true ) AS (SELECT 1)
+    `);
+  });
+
+  it('should preserve the line break after a comment that ends with a semicolon', async () => {
+    resetDb(true);
+
+    await db.createView('name', 'SELECT 1 -- note;\n');
+
+    expectSql(
+      `CREATE VIEW "name" WITH ( security_invoker = true ) AS (SELECT 1 -- note\n)`,
+    );
+  });
+
   it('should pick up schema from the config', async () => {
     jest.spyOn(db.adapter, 'getSchema').mockReturnValueOnce('schema');
 

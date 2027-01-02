@@ -222,6 +222,8 @@ change(async (db) => {
     assert.report(
       `${red('- drop materialized view')} dropped_materialized_view`,
     );
+
+    await assert.rollback();
   });
 
   it('should alter materialized view sql and withData', async () => {
@@ -287,6 +289,8 @@ change(async (db) => {
       `${red('- drop materialized view')} custom.changed_materialized_view`,
       `${green('+ create materialized view')} custom.changed_materialized_view`,
     );
+
+    await assert.rollback();
   });
 
   it('should not generate migration if no materialized view property changed', async () => {

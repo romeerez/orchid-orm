@@ -90,7 +90,10 @@ const applyChangeViews = async (
     const from = dbViewToAst(dbView, currentSchema, 'drop');
     const to = codeViewToAst(codeView, currentSchema, 'create');
 
-    if (!isViewOptionsEqual(from.options, to.options)) {
+    if (
+      dbView.isRecursive !== !!to.options.recursive ||
+      !isViewOptionsEqual(from.options, to.options)
+    ) {
       pushRecreateView(ast, from, to);
       continue;
     }
@@ -162,28 +165,29 @@ const dbViewToAst = (
   };
 };
 
+/**
+ * Builds options to restore the dropped view on rollback.
+ * `recursive` is omitted, because the SQL from the database already has `WITH RECURSIVE`.
+ */
 const dbViewOptionsToAst = (view: DbStructure.View): RakeDbAst.ViewOptions => {
-  const options: RakeDbAst.ViewOptions = {};
-  options.columns = view.columns.map((column) => column.name);
-
-  if (view.isRecursive) {
-    options.recursive = true;
-  }
+  const options: RakeDbAst.ViewOptions = {
+    columns: view.columns.map((column) => column.name),
+    // it is off in the database unless set, while `createView` enables it by default
+    securityInvoker: false,
+  };
 
   if (view.with) {
     for (const pair of view.with) {
       const [key, value] = pair.split('=');
       switch (key) {
         case 'check_option':
-          if (value === 'LOCAL' || value === 'CASCADED') {
-            options.checkOption = value;
-          }
+          options.checkOption = value.toUpperCase() as 'LOCAL' | 'CASCADED';
           break;
         case 'security_barrier':
-          options.securityBarrier = value === 'true';
+          options.securityBarrier = isTrueOption(value);
           break;
         case 'security_invoker':
-          options.securityInvoker = value === 'true';
+          options.securityInvoker = isTrueOption(value);
           break;
       }
     }
@@ -192,12 +196,18 @@ const dbViewOptionsToAst = (view: DbStructure.View): RakeDbAst.ViewOptions => {
   return options;
 };
 
+/**
+ * Checks if a boolean option is on.
+ * PostgreSQL stores options as they were written, such as `true`, `on`, or `1`.
+ */
+const isTrueOption = (value: string): boolean =>
+  /^(t(r(ue?)?)?|y(es?)?|on|1)$/i.test(value);
+
 const isViewOptionsEqual = (
   from: RakeDbAst.ViewOptions,
   to: RakeDbAst.ViewOptions,
 ): boolean => {
   return (
-    from.recursive === to.recursive &&
     from.checkOption === to.checkOption &&
     (from.securityBarrier ?? false) === (to.securityBarrier ?? false) &&
     (from.securityInvoker ?? false) === (to.securityInvoker ?? false) &&

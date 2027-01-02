@@ -771,6 +771,16 @@ export const interpolateSqlValues = ({ text, values }: TableQuery): string => {
     : text;
 };
 
+/**
+ * Converts a view definition to SQL without the trailing semicolon, to use inside parentheses.
+ * PostgreSQL adds the semicolon when returning the definition of a view.
+ * Whitespace after the semicolon is kept, because a line break can end a comment.
+ */
+export const viewDefinitionToSql = (
+  sql: RawSqlBase,
+  values: unknown[],
+): string => sql.toSQL({ values }).replace(/;(?=\s*$)/, '');
+
 export interface ColumnNamedCheck extends Column.Data.Check {
   name: string;
 }
