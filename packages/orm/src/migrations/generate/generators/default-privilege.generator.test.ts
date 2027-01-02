@@ -271,8 +271,8 @@ change(async (db) => {
     schema: 'testSchema',
     revoke: {
       tables: {
-        privileges: ['SELECT', 'INSERT'],
-        grantablePrivileges: ['UPDATE', 'DELETE'],
+        privileges: ['INSERT', 'SELECT'],
+        grantablePrivileges: ['DELETE', 'UPDATE'],
       },
       sequences: {
         privileges: ['SELECT', 'USAGE'],
@@ -294,12 +294,12 @@ change(async (db) => {
       )} EXECUTE on functions from app-user in schema ${pale('testSchema')}`,
       `${red(
         '- revoke default privileges',
-      )} SELECT, INSERT on tables from app-user in schema ${pale(
+      )} INSERT, SELECT on tables from app-user in schema ${pale(
         'testSchema',
       )}`,
       `${red(
         '- revoke default privileges',
-      )} UPDATE, DELETE on tables with grant option from app-user in schema ${pale(
+      )} DELETE, UPDATE on tables with grant option from app-user in schema ${pale(
         'testSchema',
       )}`,
       `${red(

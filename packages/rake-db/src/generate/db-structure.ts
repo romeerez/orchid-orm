@@ -770,7 +770,7 @@ const roleSql = (params: {
   `oid != ${BOOTSTRAP_SUPERUSER_OID} AND rolname != 'postgres' AND rolname !~ '^pg_'`
 }`;
 
-const defaultPrivilegesSql = `SELECT COALESCE(json_agg(t.*), '[]') FROM (
+const defaultPrivilegesSql = `SELECT COALESCE(json_agg(t.* ORDER BY t."schema", t."grantee", t."grantor", t."object"), '[]') FROM (
   SELECT
     (ae.grantor)::regrole "grantor",
     (ae.grantee)::regrole "grantee",
@@ -783,8 +783,8 @@ const defaultPrivilegesSql = `SELECT COALESCE(json_agg(t.*), '[]') FROM (
       WHEN 'n' THEN 'schema'
       WHEN 'L' THEN 'large_object'
       END "object",
-    array_agg(ae.privilege_type) "privileges",
-    array_agg(ae.is_grantable) "isGrantables"
+    array_agg(ae.privilege_type ORDER BY ae.privilege_type) "privileges",
+    array_agg(ae.is_grantable ORDER BY ae.privilege_type) "isGrantables"
   FROM pg_default_acl d
   JOIN LATERAL aclexplode(d.defaclacl) ae ON true
   WHERE d.defaclnamespace <> 0 OR ae.grantee <> d.defaclrole
