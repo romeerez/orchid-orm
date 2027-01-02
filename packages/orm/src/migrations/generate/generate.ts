@@ -171,6 +171,7 @@ export const generate = async (
   const structureToAstCtx = makeStructureToAstCtx(config, currentSchema);
 
   const generateMigrationParams: ComposeMigrationParams = {
+    adapters,
     structureToAstCtx,
     codeItems,
     currentSchema,
@@ -198,7 +199,9 @@ export const generate = async (
       await closeAdapters(adapters);
       return;
     }
-    throw err;
+    // unanswered questions have provisional answers, and the error can be
+    // caused by them, so report the questions first
+    if (!(err instanceof RakeDbError) || !decider.problems()) throw err;
   }
 
   const problems = decider.problems();

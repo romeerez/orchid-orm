@@ -384,3 +384,52 @@ Set `generatorIgnore: true` in view options when the view should stay queryable 
 This works the same as [`generatorIgnore.views`](/guide/generate-migrations#generatorignore) in ORM config.
 View grants still need [`generatorIgnore.grants`](/guide/generate-migrations#generatorignore).
 There is no separate materialized-view ignore option.
+
+### changing what a view reads
+
+PostgreSQL doesn't allow dropping a column or changing its type while a view reads it.
+The generated migration drops such a view before the change and creates it again after it, together with the views that read it.
+When you drop a column, remove it from the view definition too.
+
+Dropping a view also drops what is attached to it, such as triggers, comments, and privileges.
+So the generator recreates a view because of a table change only if it can keep all of this.
+The view can have grants that are defined in the code, and [default privileges](/guide/generate-migrations#default-privileges) of the role that runs the migration.
+`db g` stops with an error that names the reason if:
+
+- the view has anything else attached to it in any of the configured databases;
+- the same migration changes privileges of the view;
+- the view is in the default schema, and the configured databases have different ones;
+- [`transactionSearchPath`](/guide/migration-programmatic-use) is set;
+- the view belongs to another role, or a row-level security policy reads it;
+- the view is materialized, or becomes materialized in the same migration.
+
+In this case, write the migration manually and add what the view needs.
+Put each step in its own `change`, so that the migration can be rolled back:
+
+```ts
+import { change } from '../db-script';
+
+const options = { columns: ['id', 'name'], securityInvoker: true };
+const sql = `SELECT id, name FROM "user"`;
+
+change(async (db) => {
+  await db.dropView('activeUser', options, sql);
+});
+
+change(async (db) => {
+  await db.changeTable('user', (t) => ({
+    name: t.change(t.text(), t.varchar(100)),
+  }));
+});
+
+change(async (db) => {
+  await db.createView('activeUser', options, sql);
+});
+```
+
+What views read is determined by their definitions in the database, before the migration.
+
+When you change the definition of a view, the generator also checks the view if the same migration changes its grants, if other views read it, or if it reads another recreated view.
+A definition change alone can recreate a view without these checks, so check what is attached before running the migration.
+
+Removing enum values isn't covered: if a view reads the enum, write the migration manually too.

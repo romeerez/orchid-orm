@@ -45,6 +45,21 @@ some references and finds false ones, and then breaks an order that works.
 Views are created as late as their dependents allow, in the order of the `views`
 option.
 
+For views that are already in the database, use the dependencies recorded by
+PostgreSQL (`deps` of the introspected view). They have the names from before the
+migration, while other items of `dbStructure` can already have the new ones.
+
+## Recreating views because of other changes
+
+Dropping a view silently loses what is attached to it. Never recreate a view if
+anything would be lost or changed: refuse with the reason instead. The only view
+that is not checked is a changed one that has no relation to other changes of
+the migration: it doesn't block a table change, doesn't read another recreated
+view, isn't read by other views, and its grants don't change. What views read is
+determined by their definitions in the database, before the migration. Do not
+try to restore what the code doesn't define: one migration is applied to all
+databases, and they can differ in it. Check every database.
+
 ## Answers without a terminal
 
 Without a terminal or with `--non-interactive`, the generator does not ask.

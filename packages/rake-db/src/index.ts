@@ -23,6 +23,7 @@ export type {
   IntrospectedStructure,
 } from './generate/db-structure';
 export { astToMigration } from './generate/ast-to-migration';
+export { isColumnTypeChanged } from './generate/ast-to-generate-items';
 export { getSchemaAndTableFromName, concatSchemaAndName } from './common';
 export {
   getDbStructureTableData,

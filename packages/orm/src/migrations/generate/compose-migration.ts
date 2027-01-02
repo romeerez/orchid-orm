@@ -18,12 +18,16 @@ import { processDefaultPrivileges } from './generators/default-privilege.generat
 import { processGrants } from './generators/grants.generator';
 import { processViews } from './generators/views.generator';
 import { processMaterializedViews } from './generators/materialized-views.generator';
+import { recreateViews } from './generators/recreate-views.generator';
 import {
   MigrationDecider,
+  MigrationItemId,
   makeMigrationDecisionCtx,
 } from './migration-decider';
 
 export interface ComposeMigrationParams {
+  /** All databases that the migration is for. */
+  adapters: Adapter[];
   structureToAstCtx: StructureToAstCtx;
   codeItems: CodeItems;
   currentSchema: string;
@@ -41,6 +45,28 @@ export class PendingDbTypes {
   set = new Set<string>();
   add(schemaName: string | undefined = 'public', name: string) {
     this.set.add(`"${schemaName}"."${name}"`);
+  }
+}
+
+/**
+ * Columns whose type changes or that are dropped, and views that are dropped.
+ * PostgreSQL rejects these changes while a view reads the column or the view.
+ * Names are the ones that the items have in the database before the migration.
+ */
+export class ViewBlockers {
+  private set = new Set<string>();
+
+  add({ schema, name }: MigrationItemId, column?: string) {
+    const item = `${schema}.${name}`;
+    this.set.add(column === undefined ? item : `${item}.${column}`);
+  }
+
+  has({ schemaName, name, columns }: RakeDbAst.ViewDep): boolean {
+    const item = `${schemaName}.${name}`;
+    return (
+      this.set.has(item) ||
+      !!columns?.some((column) => this.set.has(`${item}.${column}`))
+    );
   }
 }
 
@@ -65,6 +91,7 @@ export const composeMigration = async (
   processExtensions(ast, dbStructure, params);
 
   const pendingDbTypes = new PendingDbTypes();
+  const viewBlockers = new ViewBlockers();
 
   await processDomains(
     ast,
@@ -85,10 +112,21 @@ export const composeMigration = async (
     params,
     decisionCtx,
     pendingDbTypes,
+    viewBlockers,
   );
 
-  await processViews(ast, adapter, dbStructure, params);
-  await processMaterializedViews(ast, adapter, dbStructure, params);
+  const existingViews = [
+    ...(await processViews(ast, adapter, dbStructure, params)),
+    ...(await processMaterializedViews(ast, adapter, dbStructure, params)),
+  ];
+  await recreateViews(
+    ast,
+    config,
+    dbStructure,
+    params,
+    existingViews,
+    viewBlockers,
+  );
 
   return astToMigration(
     currentSchema,

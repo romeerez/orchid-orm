@@ -57,6 +57,7 @@ export const verifyMigration = async (
       try {
         code = await composeMigration(trx, config, [], dbStructure, {
           ...generateMigrationParams,
+          adapters: [trx],
           decider: verifyingDecider,
         });
       } catch (err) {
